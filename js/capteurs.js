@@ -4,6 +4,8 @@
  */
 const abonnes = new Set(); let ecoute = null, arret, derniere = null, refus = false;
 const recente = (ms) => (derniere && Date.now() - derniere.timestamp < ms ? derniere : null);
+/** Dernière position connue de moins d'une heure, sans rien demander. */
+export const dernierePosition = () => recente(36e5)?.coords || null;
 function recoit(p) {
   /* une position grossière (réseau) ne remplace pas une position précise encore fraîche */
   const a = derniere; if (a && p.coords.accuracy > 3 * a.coords.accuracy && p.timestamp - a.timestamp < 15000) return; refus = false; derniere = p; for (const f of abonnes) f.ok(p);

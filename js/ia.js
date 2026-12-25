@@ -21,7 +21,8 @@ async function demande(texte, blobs) {
   const images = await Promise.all(blobs.map(async (b) => ({ inline_data: { mime_type: 'image/jpeg', data: await en64(b) } }))), modele = reglages.modele || CONFIG.modele;
   const appel = (plus) => fetch(`${API}/${encodeURIComponent(modele)}:generateContent`, { method: 'POST', signal: AbortSignal.timeout(120000), headers: { 'Content-Type': 'application/json', 'x-goog-api-key': reglages.cleIA }, body: JSON.stringify({ contents: [{ parts: [...images, { text: texte }] }], generationConfig: { responseMimeType: 'application/json', ...plus } }) });
   let r; try { r = await appel({ thinkingConfig: { thinkingLevel: 'low' }, mediaResolution: 'MEDIA_RESOLUTION_HIGH' }); if (r.status === 400 && /think|resolution/i.test(await r.clone().text())) r = await appel({}); } catch (e) { throw erreur(e.name === 'TimeoutError' ? 'lent' : 'reseau'); }
-  if (r.status === 429) throw erreur('quota'); if ([400, 401, 403].includes(r.status)) throw erreur('cle'); if (!r.ok) throw erreur('ia');
+  for (let n = 0; n < 2 && [500, 502, 503, 504].includes(r.status); n++) { await new Promise((ok) => setTimeout(ok, 4000 * (n + 1))); try { r = await appel({}); } catch (e) { throw erreur(e.name === 'TimeoutError' ? 'lent' : 'reseau'); } } /* service surchargé : ça passe souvent au deuxième essai */
+  if (r.status === 429) throw erreur(/PerMinute/i.test(await r.text().catch(() => '')) ? 'presse' : 'quota'); if ([400, 401, 403].includes(r.status)) throw erreur('cle'); if (!r.ok) throw erreur('ia');
   const j = await r.json(), t = (j.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
   try { return JSON.parse(t); } catch { throw erreur('lecture'); }
 }

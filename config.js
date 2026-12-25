@@ -5,7 +5,7 @@ export const CONFIG = {
   /* Lien pour offrir un café. Vide : le bouton reste caché. */
   cafe: '',
   contact: 'info@papercrossroads.app',
-  version: '2.1.0',
+  version: '2.2.0',
   /* Modèle de Google utilisé au départ : quota gratuit le plus large. */
   modele: 'gemini-3.5-flash-lite',
   /* Carte OpenStreetMap de VersaTiles : à l'écran, et le fichier du monde d'où viennent les pays hors ligne. */

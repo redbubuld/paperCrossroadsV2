@@ -16,7 +16,7 @@ export const ecrit = (t, v, k) => fait(t, 'readwrite', (s) => (k === undefined ?
 export const efface = (t, k) => fait(t, 'readwrite', (s) => s.delete(k));
 
 /* Les réglages tiennent dans localStorage : lus d'un coup au démarrage. */
-const CLE = 'pcr-reglages', DEFAUT = { langue: '', theme: 'auto', cleIA: '', modele: '', modeles: null, dernier: null, allume: true, miles: false, opacite: 55, calques: { papier: true, carte: true, trace: true, pois: true }, droit: false, vue: null, drive: null };
+const CLE = 'pcr-reglages', DEFAUT = { langue: '', theme: 'auto', cleIA: '', modele: '', modeles: null, dernier: null, allume: true, lie: true, tri: 'recent', miles: false, opacite: 55, calques: { papier: true, carte: true, trace: true, pois: true }, droit: false, vue: null, drive: null };
 let r = { ...DEFAUT }; try { r = { ...DEFAUT, ...JSON.parse(localStorage.getItem(CLE) || '{}') }; } catch { /* stockage refusé */ }
 export const reglages = r;
 export function regle(o) { Object.assign(r, o); try { localStorage.setItem(CLE, JSON.stringify(r)); } catch { /* stockage refusé */ } }

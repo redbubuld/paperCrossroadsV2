@@ -16,7 +16,7 @@ const chargeLib = () => (lib ??= new Promise((ok, ko) => {
 
 /* ---- tuiles et polices : d'abord ce qui est gardé sur l'appareil, sinon le réseau ---- */
 const clePolice = (p) => `${location.origin}/pcr-police/${encodeURIComponent(p)}`;
-async function tuile(z, x, y, signal) {
+export async function tuile(z, x, y, signal) {
   const g = await tuileGardee(+z, +x, +y); if (g) return g; const r = await fetch(`${CONFIG.tuiles}/${z}/${x}/${y}`, { signal });
   if (r.status === 404 || r.status === 204) return new ArrayBuffer(0); if (!r.ok) throw Object.assign(new Error(String(r.status)), { statut: r.status }); return r.arrayBuffer();
 }
@@ -90,10 +90,15 @@ export async function creeCarte(boite, { b, marge = 40, options = {} } = {}) {
   m.addSource('trace', { type: 'geojson', data: vide }); m.addSource('trait', { type: 'geojson', data: vide }); m.addSource('attente', { type: 'geojson', data: vide }); m.addSource('precision', { type: 'geojson', data: vide });
   m.addLayer({ id: 'trait-b', type: 'line', source: 'trait', layout: rond, paint: { 'line-color': '#fff', 'line-width': 9, 'line-opacity': .85 } }); m.addLayer({ id: 'trait-l', type: 'line', source: 'trait', layout: rond, paint: { 'line-color': '#c62828', 'line-width': 5 } });
   m.addLayer({ id: 'trace-b', type: 'line', source: 'trace', layout: rond, paint: { 'line-color': '#fff', 'line-width': 8 } }); m.addLayer({ id: 'trace-l', type: 'line', source: 'trace', layout: rond, paint: { 'line-color': '#e8710a', 'line-width': 5 } });
+  { /* petites flèches blanches : le sens du parcours */
+    const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); g.lineWidth = 6; g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(11, 7); g.lineTo(21, 16); g.lineTo(11, 25); g.strokeStyle = '#fff'; g.stroke(); m.addImage('sens', g.getImageData(0, 0, 32, 32), { pixelRatio: 2.9 });
+    m.addLayer({ id: 'trace-s', type: 'symbol', source: 'trace', minzoom: 11, layout: { 'symbol-placement': 'line', 'symbol-spacing': 70, 'icon-image': 'sens', 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
+    m.addSource('bouts', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }); m.addLayer({ id: 'bouts-l', type: 'circle', source: 'bouts', paint: { 'circle-radius': 7, 'circle-color': ['get', 'c'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
+  }
   m.addLayer({ id: 'attente-l', type: 'line', source: 'attente', paint: { 'line-color': '#e8710a', 'line-width': 4, 'line-dasharray': [1.5, 1.5] } });
   m.addLayer({ id: 'precision-l', type: 'fill', source: 'precision', paint: { 'fill-color': '#1a73e8', 'fill-opacity': .14 } });
 
-  C.trace = (l) => m.getSource('trace').setData(lignes(l)); C.attente = (l) => m.getSource('attente').setData(lignes(l)); C.trait = (l) => m.getSource('trait').setData(lignes(l));
+  C.trace = (l) => m.getSource('trace').setData(lignes(l)); C.bouts = (l) => { const s = l.filter((q) => q.length > 1), a = s[0]?.[0], z = s.at(-1)?.at(-1), pt = (p, c) => ({ type: 'Feature', properties: { c }, geometry: { type: 'Point', coordinates: [p[0], p[1]] } }), boucle = a && Math.hypot((a[0] - z[0]) * 70000, (a[1] - z[1]) * 111000) < 60; m.getSource('bouts').setData({ type: 'FeatureCollection', features: a ? [...(boucle ? [] : [pt(z, '#c62828')]), pt(a, '#17713a')] : [] }); }; C.attente = (l) => m.getSource('attente').setData(lignes(l)); C.trait = (l) => m.getSource('trait').setData(lignes(l));
   /** Pose la photo redressée selon le calage ; sans calage, la retire. */
   C.photo = (url, f, taille) => {
     if (!url || !f) { if (m.getLayer('photo')) { m.removeLayer('photo'); m.removeSource('photo'); } C.image = null; return; }
@@ -105,14 +110,14 @@ export async function creeCarte(boite, { b, marge = 40, options = {} } = {}) {
   C.calques = () => {
     const k = reglages.calques, v = (id, on) => m.getLayer(id) && m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     for (const l of m.getStyle().layers) if (l.source === 'osm' || l.source === 'relief') v(l.id, k.carte || !C.reglable); if (m.getLayer('photo')) m.setPaintProperty('photo', 'raster-opacity', C.opacite / 100);
-    v('photo', k.papier || !C.reglable); for (const id of ['trace-b', 'trace-l', 'trait-b', 'trait-l']) v(id, k.trace || !C.reglable); C.marques.forEach((x) => { x.getElement().hidden = C.reglable && !k.pois; });
+    v('photo', k.papier || !C.reglable); for (const id of ['trace-b', 'trace-l', 'trace-s', 'bouts-l', 'trait-b', 'trait-l']) v(id, k.trace || !C.reglable); C.marques.forEach((x) => { x.getElement().hidden = C.reglable && !k.pois; });
   };
   C.regleOpacite = (o) => { C.opacite = o; if (m.getLayer('photo')) m.setPaintProperty('photo', 'raster-opacity', o / 100); };
   /** Tout ce qu'un plan contient, d'un coup. `reglable` : les calques choisis par l'utilisateur s'appliquent. */
   C.plan = async (p, { reglable = false } = {}) => {
     C.reglable = reglable; const f = aPhoto(p) && caler(p);
     if (f) { const blob = await fichier(p.id, 'plan'); if (C.mort) return; if (blob) { C.libere?.(); const u = URL.createObjectURL(blob); C.libere = () => URL.revokeObjectURL(u); C.photo(u, f, p.taille); } } else C.photo(null);
-    C.trace(p.gpx ? p.gpx.segments : []); C.trait(!p.gpx && p.trait && f ? traitSurCarte(p) : []); C.pois(p.gpx?.waypoints || []); C.calques();
+    C.trace(p.gpx ? p.gpx.segments : []); C.bouts(p.gpx ? p.gpx.segments : []); C.trait(!p.gpx && p.trait && f ? traitSurCarte(p) : []); C.pois(p.gpx?.waypoints || []); C.calques();
   };
   C.cadre = (b2, o = {}) => b2 && m.fitBounds(boiteDe(b2), { padding: marge, maxZoom: 16, duration: 400, ...o });
   C.position = (pos, cap) => {

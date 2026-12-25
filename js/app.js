@@ -48,6 +48,7 @@ let large = pc(); addEventListener('resize', () => { if (pc() !== large) { large
 for (const ev of ['online', 'offline']) addEventListener(ev, () => { const n = ici()?.split('/')[0]; if (['plans', 'reglages', 'cartes', 'cle'].includes(n) && !$('#dessus').firstChild && document.activeElement?.tagName !== 'INPUT') rendre(); });
 /* un fichier déposé dans la fenêtre s'ouvre comme un fichier reçu */
 addEventListener('dragover', (e) => e.preventDefault()); addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) recoisFichier(f); });
+addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])][0]; if (f && !$('#dessus').firstChild) { e.preventDefault(); recoisFichier(f); } });
 
 async function fichierPartage() { try { const c = await caches.open('recu'), r = await c.match('fichier'); if (!r) return; await c.delete('fichier'); await recoisFichier(new File([await r.blob()], decodeURIComponent(r.headers.get('x-nom') || ''))); } catch (e) { console.warn(e); } }
 async function servicePage() {

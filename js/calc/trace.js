@@ -71,6 +71,28 @@ export function avancement(gpx, lon, lat) {
   return m.le;
 }
 
+/**
+ * Où en est-on sur le tracé ? Quand il repasse au même endroit (boucle, aller-retour), on garde le passage qui prolonge le chemin déjà fait.
+ * @param avant distance déjà parcourue (0 au départ). Renvoie { metres : écart au tracé, fait }.
+ */
+export function progression(gpx, lon, lat, avant = 0, precision = 10) {
+  const kx = Math.cos(lat * Math.PI / 180) * 111320, ky = 110540, c = []; let s = 0, min = Infinity, creux = null;
+  for (const l of gpx.segments) for (let i = 1; i < l.length; i++) {
+    const a = l[i - 1], b = l[i], ax = (a[0] - lon) * kx, ay = (a[1] - lat) * ky, dx = (b[0] - a[0]) * kx, dy = (b[1] - a[1]) * ky, n = dx * dx + dy * dy, u = n ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / n)) : 0, d = Math.hypot(ax + u * dx, ay + u * dy), g = haversine(a, b), fait = s + u * g;
+    if (creux && fait - creux.fait < 30) { if (d < creux.d) Object.assign(creux, { d, fait }); } else { creux = { d, fait }; c.push(creux); } if (d < min) min = d; s += g;
+  }
+  const proches = c.filter((q) => q.d <= min + Math.max(25, precision)); let top = null, note = Infinity;
+  for (const q of proches) { const e = q.fait - avant, k = q.d + (e >= 0 ? e : -e * 1.5) * .05; if (k < note) { note = k; top = q; } }
+  return { metres: min, fait: top ? top.fait : 0 };
+}
+
+/** Montée restante (m) après une distance du profil, sans compter le bruit de moins de 2 m. */
+export function montee(pr, depuis = 0) { let m = 0, bas = null; for (const [d, a] of pr || []) { if (d < depuis) continue; if (bas == null) bas = a; else if (Math.abs(a - bas) >= 2) { if (a > bas) m += a - bas; bas = a; } } return m; }
+
+/** Retourne un tracé : dernier point d'abord. */
+export const inverseGpx = (g) => summarize({ ...g, segments: g.segments.map((l) => [...l].reverse()).reverse() });
+export const inverseTrace = (t) => ({ ...t, points: [...t.points].reverse(), troncons: t.troncons.map((x) => ({ ...x, pts: [...x.pts].reverse() })).reverse() });
+
 /** Profil : [distance, altitude] ; null si l'altitude manque. */
 export function profil(gpx) {
   const o = []; let s = 0; for (const l of gpx?.segments || []) l.forEach((p, i) => { if (i) s += haversine(l[i - 1], p); if (p[2] != null) o.push([s, p[2]]); });

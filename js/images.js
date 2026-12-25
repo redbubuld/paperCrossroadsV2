@@ -24,8 +24,8 @@ export async function litPhoto(f) {
     if (!(await isHeic(f).catch(() => false))) throw Object.assign(new Error('photo'), { code: 'photo' });
     c = await enToile(await heicTo({ blob: f, type: 'image/jpeg', quality: .92 }), COTE);
   }
-  const blob = await enBlob(c); const coins = detectCorners(c), l = c.width, h = c.height; libere(c);
-  return { blob, photo: { l, h }, gps, trouves: !!coins, coins: coins || [{ x: 0, y: 0 }, { x: l, y: 0 }, { x: l, y: h }, { x: 0, y: h }] };
+  const blob = await enBlob(c), m = toile(480, 480 * c.height / c.width); m.getContext('2d').drawImage(c, 0, 0, m.width, m.height); const mini = await enBlob(m, 'image/jpeg', .8); libere(m); const coins = detectCorners(c), l = c.width, h = c.height; libere(c);
+  return { blob, mini, photo: { l, h }, gps, trouves: !!coins, coins: coins || [{ x: 0, y: 0 }, { x: l, y: 0 }, { x: l, y: h }, { x: 0, y: h }] };
 }
 
 /** Position GPS inscrite dans un JPEG (EXIF), ou null. */

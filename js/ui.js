@@ -26,7 +26,7 @@ export const vide = (i, c, h, p, b = '') => `<div class="vide">${past(i, c, 'g')
 
 /** Messages d'erreur lisibles. */
 export const dit = (e) => ({
-  reseau: T('Pas de réseau pour l’instant. Réessayez plus tard.'), lent: T('La réponse a trop tardé. Réessayez.'), quota: T('Le quota gratuit du jour est atteint. Réessayez demain.'), cle: T('Google refuse cette clé. Vérifiez qu’elle est copiée en entier.'),
+  reseau: T('Pas de réseau pour l’instant. Réessayez plus tard.'), lent: T('La réponse a trop tardé. Réessayez.'), quota: T('Le quota gratuit du jour est atteint. Réessayez demain.'), presse: T('Trop de demandes d’un coup. Réessayez dans une minute.'), cle: T('Google refuse cette clé. Vérifiez qu’elle est copiée en entier.'),
   ia: T('L’IA de Google ne répond pas. Réessayez dans un moment.'), lecture: T('L’IA n’a pas su lire cette photo.'), chemin: T('Aucun chemin trouvé entre ces deux points.'), photo: T('Cette image ne s’ouvre pas. Essayez en JPEG ou PNG.'), plein: T('L’appareil n’a plus de place.'), grand: T('Zone trop grande. Rapprochez la carte.'), refus: T('Le service ne répond pas. Réessayez plus tard.'),
 }[e?.code] || T('Quelque chose n’a pas marché. Réessayez.'));
 

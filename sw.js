@@ -1,5 +1,5 @@
 /* L'app complète est gardée sur l'appareil : elle s'ouvre sans réseau. Changer VERSION à chaque mise en ligne. */
-const VERSION = 'app-2.1.0';
+const VERSION = 'app-2.2.0';
 const FICHIERS = [
   './',
   'config.js',
@@ -8,6 +8,7 @@ const FICHIERS = [
   'icones/icone-512.png',
   'icones/icone-pleine-512.png',
   'icones/icone.svg',
+  'js/affinage.js',
   'js/app.js',
   'js/archive.js',
   'js/base.js',
@@ -18,8 +19,11 @@ const FICHIERS = [
   'js/calc/gpx.js',
   'js/calc/homography.js',
   'js/calc/linalg.js',
+  'js/calc/mvt.js',
   'js/calc/paquet.js',
+  'js/calc/recale.js',
   'js/calc/trace.js',
+  'js/calc/trait.js',
   'js/capteurs.js',
   'js/carte.js',
   'js/cartes.worker.js',
@@ -39,6 +43,7 @@ const FICHIERS = [
   'js/pdf.js',
   'js/plans.js',
   'js/pois.js',
+  'js/recale.worker.js',
   'js/redresse.worker.js',
   'js/services.js',
   'js/textes/de.js',

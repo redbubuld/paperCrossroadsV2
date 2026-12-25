@@ -14,7 +14,10 @@ Pour un essai sur un ordinateur : `python -m http.server` dans ce dossier, puis 
 Changer `VERSION` au début de `sw.js`. Les appareils proposent alors « Actualiser ». Tout nouveau fichier s'ajoute à la liste de `sw.js`.
 
 ## Tests
-`npm test` (Node 22) vérifie les calculs : coins, redressement, calage, GPX, tracé modifiable.
+`npm test` (Node 22) vérifie les calculs : coins, redressement, calage, GPX, tracé modifiable, calage affiné, trait, suivi.
+
+## Plan d'exemple
+`exemple.zip` est ouvert par « Essayer avec un exemple ». Il n'est téléchargé qu'à ce moment-là.
 
 ## Merci à
 Carte : © les contributeurs d'OpenStreetMap, VersaTiles. Contours des pays : Natural Earth. Lieux : Photon. Chemins : BRouter. Relief : Mapzen sur AWS.
