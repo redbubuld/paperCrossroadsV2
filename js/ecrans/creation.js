@@ -1,9 +1,9 @@
 /** Préparer un plan : par l'IA, ou à la main (coins puis points communs), et vérifier. */
 import { T, distance } from '../langues.js';
 import * as P from '../plans.js';
-import { reglages, regle } from '../base.js';
+import { reglages, regle, note } from '../base.js';
 import { aller, repart, dansPile, ici } from '../chemin.js';
-import { btn, rond, tete, ic, esc, avis, enLigne, tourne, inter, lig, $, $$, feuille, ferme, toast, occupe, dit, OSM, V, O, B } from '../ui.js';
+import { ios, android, btn, rond, tete, ic, esc, avis, enLigne, tourne, inter, lig, $, $$, feuille, ferme, toast, occupe, dit, OSM, V, O, B } from '../ui.js';
 import { enToile, redresse, toile, libere, affine, affineToile } from '../images.js';
 import { detectCorners } from '../calc/cornerdetect.js';
 import { ImageViewport, Loupe } from '../visionneuse.js';
@@ -12,16 +12,16 @@ import { caler, precision, passages, arrondi } from '../calc/calage.js';
 import { creeCarte } from '../carte.js';
 import { pixelToLonLat, planUpBearing } from '../calc/georef.js';
 import { currentPosition, dejaPermis } from '../capteurs.js';
-import { placeParNoms, pret, MO } from '../place.js';
+import { placeParNoms, dejaLu, pret, MO } from '../place.js';
 import { chercheLieux } from '../services.js';
 import { chercheGardes } from '../lieux.js';
-import { litPlan, relitTrait, caleAvecLieux } from '../ia.js';
-import { affineCalage, affineTrait, placeCalage } from '../affinage.js';
+import { litPlan } from '../ia.js';
+import { affineCalage, placeCalage } from '../affinage.js';
 import * as H from '../horsligne.js';
 import { suisPlan, dansPaquet, tuilesBoite, marge, enMo, MAX_ZONE } from '../horsligne.js';
 
 /** Fabrique le plan redressé à partir de la photo. */
-export async function prepare(p) { const r = await redresse(p, await P.fichier(p.id, 'photo'), { couleurs: p.couleurs }); await P.gardeFichier(p.id, 'plan', r.plan); await P.gardeFichier(p.id, 'mini', r.mini); p.taille = r.taille; P.majGpxIA(p); }
+export async function prepare(p) { const r = await redresse(p, await P.fichier(p.id, 'photo'), { couleurs: p.couleurs }); await P.gardeFichier(p.id, 'plan', r.plan); await P.gardeFichier(p.id, 'mini', r.mini); p.taille = r.taille; }
 
 /** Autour d'un calage approximatif : où chercher, à quelles échelles et sous quels angles. */
 function voisinage(p) {
@@ -32,26 +32,29 @@ function voisinage(p) {
 /** Compare le plan à la carte et pose des repères plus justes. Renvoie de quoi annuler ; rien ne change si le plan ne ressemble pas à la carte. */
 async function affineTout(p, { lieu, signal, ...o } = {}) {
   const f = [p, await P.fichier(p.id, 'plan'), await P.fichier(p.id, 'photo')], r = lieu ? await placeCalage(...f, lieu, o) : await affineCalage(...f, o).catch((e) => { const v = e.code === 'affinage' && voisinage(p); if (!v) throw e; return placeCalage(...f, v.lieu, { ...o, ...v }); }), avant = { points: p.points, coins: p.coins, taille: p.taille, modele: p.modele }, vieux = r.r && [await P.fichier(p.id, 'plan'), await P.fichier(p.id, 'mini')];
-  signal?.throwIfAborted(); if (r.r) { await P.gardeFichier(p.id, 'plan', r.r.plan); await P.gardeFichier(p.id, 'mini', r.r.mini); p.coins = r.coins; p.taille = r.r.taille; } p.points = r.points; p.modele = 'auto'; P.majGpxIA(p); await P.garde(p);
-  return async () => { if (vieux) { await P.gardeFichier(p.id, 'plan', vieux[0]); await P.gardeFichier(p.id, 'mini', vieux[1]); } Object.assign(p, avant); P.majGpxIA(p); await P.garde(p); suisPlan(p); };
+  signal?.throwIfAborted(); if (r.r) { await P.gardeFichier(p.id, 'plan', r.r.plan); await P.gardeFichier(p.id, 'mini', r.r.mini); p.coins = r.coins; p.taille = r.r.taille; } p.points = r.points; p.modele = 'auto'; await P.garde(p);
+  return async () => { if (vieux) { await P.gardeFichier(p.id, 'plan', vieux[0]); await P.gardeFichier(p.id, 'mini', vieux[1]); } Object.assign(p, avant); await P.garde(p); suisPlan(p); };
 }
 
-/* ---- lecture par l'IA : le travail continue même si on quitte l'écran ---- */
+/* ---- correction de la photo par l'IA : le travail continue même si on quitte l'écran ---- */
 const travaux = new Map();
-export function lance(p) {
-  if (travaux.get(p.id)?.etat === 'encours') return; const w = { etat: 'encours', pas: 0, sur: null }; travaux.set(p.id, w); const avance = (n) => { w.pas = n; w.sur?.(); }, id = p.id;
-  w.fin = (async () => {
+/** `refait` : demandé depuis le menu, le cadrage est donc repris même s'il avait été réglé à la main ; on peut annuler. */
+export function lance(p, { refait = false } = {}) {
+  if (travaux.get(p.id)?.etat === 'encours') return; const w = { etat: 'encours', pas: 0, sur: null, refait }; travaux.set(p.id, w); const avance = (n) => { w.pas = n; w.sur?.(); }, id = p.id;
+  (async () => {
     const photo = await P.fichier(id, 'photo'), jeu = p.photo, lu = await litPlan(p.photo, photo); if (P.plan(id) !== p || p.photo !== jeu) return; /* plan supprimé ou photo changée entre-temps */
-    avance(1); if (!p.coinsMain) { if (lu.coins) p.coins = await affine(photo, lu.coins).catch(() => lu.coins); if (lu.quarts != null) p.quarts = lu.quarts; } /* des coins réglés à la main ne bougent plus */ p.couleurs = true; if (lu.trait.length) p.trait = lu.trait;
-    await prepare(p); await P.garde(p); avance(3);
-    const pts = await caleAvecLieux(p, lu, p.lieu).catch((e) => { console.warn('lieux', e); return []; }); if (pts.length >= 3) p.points = pts.map(({ p: a, gps }) => ({ p: a, gps })); if (pts.length >= 3) await affineTout(p, { coins: !p.coinsMain }).catch((e) => console.info('calage non affiné', e.message)); else if (p.lieu && !P.estCale(p)) await affineTout(p, { lieu: p.lieu, coins: !p.coinsMain }).catch((e) => console.info('plan non placé', e.message)); avance(4);
-    if (lu.trait.length) p.trait = await affineTrait(p, p.trait, await P.fichier(id, 'plan')).catch((e) => { console.warn('trait', e); return p.trait; });
-    if (p.trait && (!p.gpx || !p.gpx.segments.length) && !p.gpxRetire) p.gpxIA = true; P.majGpxIA(p); await P.garde(p); w.etat = 'ok'; avance(5);
+    avance(1); const avant = refait && p.taille ? { coins: p.coins, blancs: p.blancs, couleurs: p.couleurs, coinsMain: p.coinsMain, taille: p.taille } : null, vieux = avant && [await P.fichier(id, 'plan'), await P.fichier(id, 'mini')];
+    if (lu.coins && (refait || !p.coinsMain)) { p.coins = await affine(photo, lu.coins).catch(() => lu.coins); p.coinsMain = false; p.coinsTrouves = true; } p.blancs = lu.blancs; p.couleurs = true; avance(2);
+    await prepare(p); await P.garde(p); if (avant) w.annule = async () => { await P.gardeFichier(id, 'plan', vieux[0]); await P.gardeFichier(id, 'mini', vieux[1]); Object.assign(p, avant); await P.garde(p); };
+    w.sans = !lu.coins && !p.coinsMain && !p.coinsTrouves; w.etat = 'ok'; avance(3);
   })().catch((e) => { console.warn('IA', e); w.etat = 'rate'; w.erreur = e; w.sur?.(); });
 }
 
+/* centre du dernier plan placé : le suivant est souvent dans la même région */
+const dernierLieu = (sauf) => { const b = P.plans().filter((q) => q.id !== sauf && !q.exemple && P.aPhoto(q) && P.estCale(q)).map((q) => P.emprise(q)).find(Boolean); return b ? { lon: (b[0] + b[2]) / 2, lat: (b[1] + b[3]) / 2 } : null; };
+
 /* où chercher le plan : un seul endroit approximatif suffit, l'échelle est trouvée toute seule. `rate` : la recherche automatique n'a rien donné */
-const feuilleSeul = (p, { rate, pese } = {}) => feuille(`<p style="margin-bottom:14px">${rate ? T('Le plan n’a pas été reconnu tout seul. Dites où il se trouve, à peu près.') : T('L’app compare votre plan à la carte et le place toute seule, sans IA. Où se trouve-t-il, à peu près ?')}</p>${rate && p.nomsLus?.length ? `<p class="gris petit" style="margin-bottom:8px">${T('Noms lus sur le plan : touchez celui qui est juste.')}</p><div class="puces" style="margin-bottom:14px">${p.nomsLus.map((n) => `<button type="button" class="puce" data-fait="seul-nom:${esc(encodeURIComponent(n))}">${esc(n)}</button>`).join('')}</div>` : ''}<div class="bloc-c">${rate ? '' : lig('auto_fix_high', V, T('Lire les noms écrits sur le plan'), pese ? T('{n} Mo à télécharger, une seule fois', { n: MO }) : T('L’app trouve l’endroit toute seule'), '', { fait: 'seul-noms' })}${p.lieu ? lig('photo_camera', V, T('Là où la photo a été prise'), '', '', { fait: 'seul-photo' }) : ''}${lig('my_location', B, T('Là où je suis'), '', '', { fait: 'seul-ici' })}${lig('search', O, T('Un lieu écrit sur le plan'), T('Un village au milieu du plan, par exemple'), '', { fait: 'seul-lieu' })}${p.points.length ? lig('map', V, T('L’endroit affiché sur la carte'), '', '', { fait: 'seul-carte' }) : ''}</div>${btn(T('Placer les repères moi-même'), { k: 'xl bloc clair', fait: 'ferme' })}`, T('Placer le plan tout seul'));
+const feuilleSeul = (p, { rate, pese, coupe } = {}) => feuille(`<p style="margin-bottom:14px">${coupe ? T('La recherche automatique s’est arrêtée avant la fin. Dites où se trouve le plan, à peu près : c’est plus léger.') : rate ? T('Le plan n’a pas été reconnu tout seul. Dites où il se trouve, à peu près.') : T('L’app compare votre plan à la carte et le place toute seule, sans IA. Où se trouve-t-il, à peu près ?')}</p>${rate && p.nomsLus?.length ? `<p class="gris petit" style="margin-bottom:8px">${T('Noms lus sur le plan : touchez celui qui est juste.')}</p><div class="puces" style="margin-bottom:14px">${p.nomsLus.map((n) => `<button type="button" class="puce" data-fait="seul-nom:${esc(encodeURIComponent(n))}">${esc(n)}</button>`).join('')}</div>` : ''}<div class="bloc-c">${rate ? '' : lig('auto_fix_high', V, T('Lire les noms écrits sur le plan'), pese ? T('{n} Mo à télécharger, une seule fois', { n: MO }) : T('L’app trouve l’endroit toute seule'), '', { fait: 'seul-noms' })}${p.lieu ? lig('photo_camera', V, T('Là où la photo a été prise'), '', '', { fait: 'seul-photo' }) : ''}${lig('my_location', B, T('Là où je suis'), '', '', { fait: 'seul-ici' })}${lig('search', O, T('Un lieu écrit sur le plan'), T('Un village au milieu du plan, par exemple'), '', { fait: 'seul-lieu' })}${p.points.length ? lig('map', V, T('L’endroit affiché sur la carte'), '', '', { fait: 'seul-carte' }) : ''}</div>${btn(T('Placer les repères moi-même'), { k: 'xl bloc clair', fait: 'ferme' })}`, T('Placer le plan tout seul'));
 /* le lecteur de noms est lourd : sur un forfait mobile, on demande avant de le télécharger */
 const lourd = async () => { if (await pret()) return false; const c = navigator.connection; return !!(c?.saveData || c?.type === 'cellular'); };
 
@@ -65,40 +68,40 @@ const detourneP = ({ x, y }, { l, h }, q) => [{ x, y }, { x: y, y: h - x }, { x:
 const TEINTES = ['#1a73e8', '#c2570a', '#17713a', '#8430ce', '#c5221f', '#007b83'], teinte = (i) => TEINTES[i % TEINTES.length];
 function dessineRepere(g, x, y, i, actif) { g.save(); g.translate(x, y); if (actif) g.scale(1.2, 1.2); g.fillStyle = teinte(i); g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(-4, -8, -12, -14, -12, -24); g.arc(0, -24, 12, Math.PI, 0); g.bezierCurveTo(12, -14, 4, -8, 0, 0); g.fill(); g.stroke(); g.fillStyle = '#fff'; g.font = '800 12px "Plus Jakarta Sans",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(i + 1, 0, -24); g.restore(); }
 
-const etapes = () => [['auto_awesome', T('Photo lue par l’IA')], ['crop_free', T('Perspective redressée')], ['contrast', T('Couleurs et ombres corrigées')], ['my_location', T('Plan calé avec les lieux lus')], ['route', T('Tracé converti en GPX')]];
+const etapes = () => [['auto_awesome', T('Photo lue par l’IA')], ['crop_free', T('Cadrage et perspective corrigés')], ['contrast', T('Couleurs et ombres corrigées')]];
 
 const etapesHtml = (pas) => etapes().map(([i, x], k) => `<div class="lig etape ${k <= pas ? '' : 'apres'}">${k < pas ? ic('check_circle', 'f') : k === pas ? tourne : ic(i)}<span class="t"><b>${x}</b></span></div>`).join('');
 
 export default {
   auto: { onglet: 'plans', large: 1, html: avec((p) => { const w = travaux.get(p.id), rate = w?.etat === 'rate';
     return `${tete(T('Préparation du plan'), { ret: 'plans' })}<div class="photo" id="prep"></div>${rate || !w ? `<div class="panneau bord">${avis('error', `${w ? dit(w.erreur) : T('La lecture a été interrompue.')} ${T('Votre photo est gardée.')}`, 'err nm')}<div class="colonne" style="margin-top:14px">${btn(T('Réessayer'), { k: 'bloc clair', i: 'auto_awesome', fait: 'relire:' + p.id, non: !enLigne() || !reglages.cleIA })}${btn(T('Continuer à la main'), { k: 'bloc', va: `${p.taille ? 'calage' : 'coins'}/${p.id}` })}</div></div>`
-      : `<div class="panneau bord"><div id="etapes" aria-live="polite">${etapesHtml(w.pas)}</div><div class="gris petit">${T('L’IA lit la photo en une seule demande. Vous vérifiez ensuite le résultat.')}</div></div>`}`; }),
+      : `<div class="panneau bord"><div id="etapes" aria-live="polite">${etapesHtml(w.pas)}</div><div class="gris petit">${T('Une seule demande à l’IA. L’app place ensuite le plan sur la carte, sur votre appareil.')}</div></div>`}`; }),
     apres(id, rend) { const p = P.plan(id); if (!p) return; let u, mort = false; P.fichier(id, 'photo').then((b) => { if (mort || !b) return; u = URL.createObjectURL(b); const z = $('#prep'); if (z) z.innerHTML = `<img src="${u}" alt="">`; });
-      const w = travaux.get(id), suite = () => { if (mort) return; if (w.etat === 'encours') { const z = $('#etapes'); if (z) z.innerHTML = etapesHtml(w.pas); return; } if (w.etat !== 'ok') { rend(); return; } travaux.delete(id); const c = P.estCale(p); aller(`${c ? 'verif' : 'calage'}/${id}`, { remplace: true }).then(() => { if (!c) toast(T('Endroit non reconnu : placez deux repères.')); }); };
+      const w = travaux.get(id), suite = () => { if (mort) return; if (w.etat === 'encours') { const z = $('#etapes'); if (z) z.innerHTML = etapesHtml(w.pas); return; } if (w.etat !== 'ok') { rend(); return; } travaux.delete(id); const c = P.estCale(p), e = `${w.sans ? 'coins' : c ? 'verif' : 'calage'}/${id}`; aller(e, { remplace: true }).then(() => { if (w.sans) toast(T('L’IA n’a pas trouvé les coins : vérifiez-les.')); else if (w.annule) toast(T('Photo corrigée'), [T('Annuler'), async () => { await w.annule(); suisPlan(p); if (ici() === e) repart(e); }]); }); };
       if (w) { w.sur = suite; if (w.etat === 'ok') setTimeout(suite); } return () => { mort = true; if (w) w.sur = null; if (u) URL.revokeObjectURL(u); }; } },
 
   coins: { onglet: 'plans', large: 1, html: avec((p) => `${tete(T('Coins du plan'), { ret: 'plans', dr: rond('document_scanner', T('Détecter les coins'), { fait: 'coins-cherche' }) + rond('rotate_right', T('Tourner d’un quart'), { fait: 'pivote' }) })}<div class="photo" id="zc"><span class="etiq">${ic('touch_app', 's')}${p.coinsTrouves || p.coinsMain ? T('Vérifiez les coins, glissez-les si besoin') : T('Placez les 4 coins du plan')}</span></div><div class="actions">${btn(T('Toute la photo'), { k: 'clair', i: 'crop_free', fait: 'coins-tout' })}${btn(T('Redresser'), { i: 'arrow_forward', fait: 'coins-suite', id: 'suite' })}</div>`),
-    apres(id) { const p = P.plan(id); if (!p) return; let mort = false, src, vue, q = p.quarts, coins = p.coins.map((c) => ({ ...c })); const z = $('#zc'), S = p.photo;
+    apres(id) { const p = P.plan(id); if (!p) return; let mort = false, src, vue, q = p.quarts, coins = p.coins.map((c) => ({ ...c })); const b = note('coins'); if (b?.id === id && b.photo === p.photo.l + '/' + p.photo.h) { coins = b.coins; q = b.q; } /* page rechargée en plein réglage : on reprend où on en était */ const retient = () => note('coins', { id, photo: S.l + '/' + S.h, coins, q }); const z = $('#zc'), S = p.photo;
       const v = new ImageViewport(z, { background: '#111', padding: 34, hitTest: (x, y) => { let k = -1, d = 34; coins.forEach((c, i) => { const s = v.toScreen(...Object.values(tourneP(c, S, q))), e = Math.hypot(s.x - x, s.y - y); if (e < d) { d = e; k = i; } }); return k < 0 ? null : { k }; },
         onDragStart: (h, pt) => { h.d = pt; h.c = tourneP(coins[h.k], S, q); }, /* la poignée ne saute pas sous le doigt */
-        onDrag: (h, pt, doigt) => { const w = q % 2 ? S.h : S.l, H = q % 2 ? S.l : S.h, a = { x: Math.min(w, Math.max(0, h.c.x + pt.x - h.d.x)), y: Math.min(H, Math.max(0, h.c.y + pt.y - h.d.y)) }; coins[h.k] = detourneP(a, S, q); l.show(v, a, doigt); $('#suite').disabled = !isConvexQuad(coins); }, onDragEnd: () => l.hide(),
+        onDrag: (h, pt, doigt) => { const w = q % 2 ? S.h : S.l, H = q % 2 ? S.l : S.h, a = { x: Math.min(w, Math.max(0, h.c.x + pt.x - h.d.x)), y: Math.min(H, Math.max(0, h.c.y + pt.y - h.d.y)) }; coins[h.k] = detourneP(a, S, q); l.show(v, a, doigt); $('#suite').disabled = !isConvexQuad(coins); }, onDragEnd: () => { l.hide(); retient(); },
         overlay: (g) => { const s = coins.map((c) => v.toScreen(...Object.values(tourneP(c, S, q)))); g.beginPath(); s.forEach((a, i) => g[i ? 'lineTo' : 'moveTo'](a.x, a.y)); g.closePath(); g.fillStyle = 'rgba(134,207,155,.14)'; g.fill(); g.strokeStyle = isConvexQuad(coins) ? '#86cf9b' : '#f4b3ad'; g.lineWidth = 3; g.stroke(); for (const a of s) { g.beginPath(); g.arc(a.x, a.y, 12, 0, 7); g.fillStyle = '#17713a'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke(); } } });
       const l = new Loupe(z), montre = () => { const w = q % 2 ? src.height : src.width, h = q % 2 ? src.width : src.height; libere(vue); vue = toile(w, h); const g = vue.getContext('2d'); g.translate(w / 2, h / 2); g.rotate(q * Math.PI / 2); g.drawImage(src, -src.width / 2, -src.height / 2); v.setImage(vue); };
       P.fichier(id, 'photo').then(enToile).then((c) => { if (mort) return libere(c); src = c; montre(); }).catch((e) => toast(dit(e)));
-      const pose = (c) => { coins = c; v.requestRender(); $('#suite').disabled = !isConvexQuad(coins); };
-      this.actions = { 'coins-tout': () => pose([{ x: 0, y: 0 }, { x: S.l, y: 0 }, { x: S.l, y: S.h }, { x: 0, y: S.h }]), 'coins-cherche': () => { if (!src) return; const c = detectCorners(src); if (c) pose(affineToile(src, c)); else toast(T('Coins non trouvés : placez-les à la main.')); }, pivote: () => { if (!src) return; q = (q + 1) % 4; montre(); }, 'coins-suite': async () => {
+      const pose = (c) => { coins = c; retient(); v.requestRender(); $('#suite').disabled = !isConvexQuad(coins); };
+      this.actions = { 'coins-tout': () => pose([{ x: 0, y: 0 }, { x: S.l, y: 0 }, { x: S.l, y: S.h }, { x: 0, y: S.h }]), 'coins-cherche': () => { if (!src) return; const c = detectCorners(src); if (c) pose(affineToile(src, c)); else toast(T('Coins non trouvés : placez-les à la main.')); }, pivote: () => { if (!src) return; q = (q + 1) % 4; retient(); montre(); }, 'coins-suite': async () => {
         if (!isConvexQuad(coins)) return; const change = !p.taille || q !== p.quarts || coins.some((c, i) => Math.hypot(c.x - p.coins[i].x, c.y - p.coins[i].y) > .5);
-        try { if (change) { Object.assign(p, { coins, quarts: q, coinsMain: true }); await occupe(T('Redressement du plan…'), () => prepare(p)); await P.garde(p); suisPlan(p); } await aller(`${dansPile('calage/' + id) || !P.estCale(p) ? 'calage' : 'verif'}/${id}`); } catch (e) { console.warn(e); toast(dit(e)); } } };
+        try { if (change) { Object.assign(p, { coins, quarts: q, coinsMain: true }); await occupe(T('Redressement du plan…'), () => prepare(p)); await P.garde(p); suisPlan(p); } note('coins', null); await aller(`${dansPile('calage/' + id) || !P.estCale(p) ? 'calage' : 'verif'}/${id}`); } catch (e) { console.warn(e); toast(dit(e)); } } };
       return () => { mort = true; v.destroy(); l.destroy(); libere(src); libere(vue); }; } },
 
   /* Deux vues, chacune avec un viseur au centre, comme dans PaperNav : on amène le même endroit sous les deux viseurs, puis on ajoute le repère. */
   calage: { onglet: 'plans', large: 1, html: avec((p) => `${tete(T('Placez les repères'), { ret: 'plans', dr: `<span class="etiq pos" id="prec" hidden></span>${rond('crop_free', T('Corriger les coins'), { va: 'coins/' + p.id })}` })}<div class="deux viseurs"><div class="zone sombre" id="zp"><span class="etiq">${ic('image', 's')}${T('Votre photo')}</span><i class="viseur"></i><div class="fl-a bd colonne">${rond('link', T('La carte suit la photo'), { k: 'ombre', fait: 'lie', id: 'lien' })}</div></div>
     <div class="bande" id="bande" aria-live="polite"><span class="num" id="num">1</span><span id="cons"></span></div>
     <div class="zone" id="zm"><span class="etiq">${ic('map', 's')}${enLigne() ? T('Carte') : T('Carte hors ligne')}</span><i class="viseur"></i><div class="fl-a hd colonne">${rond('search', T('Chercher un lieu'), { k: 'ombre', fait: 'lieu' })}</div><div class="fl-a bd colonne">${rond('visibility', T('Superposer la photo sur la carte'), { k: 'ombre', fait: 'superpose', id: 'oeil' })}${rond('my_location', T('Centrer sur ma position'), { k: 'ombre', fait: 'ici', id: 'bici' })}</div>${OSM}</div></div>
-    <div class="reperes" id="reperes"></div><div class="actions">${reglages.cleIA ? rond('auto_awesome', T('Caler avec l’IA'), { k: 'cerne', fait: 'relire:' + p.id }) : ''}${btn(T('Terminer'), { k: 'clair', fait: 'cale', id: 'suite', non: 1 })}${btn(T('Ajouter le repère'), { i: 'add_location_alt', fait: 'ajoute-repere' })}</div>`),
+    <div class="reperes" id="reperes"></div><div class="actions">${btn(T('Terminer'), { k: 'clair', fait: 'cale', id: 'suite', non: 1 })}${btn(T('Ajouter le repère'), { i: 'add_location_alt', fait: 'ajoute-repere' })}</div>`),
     async apres(id, rend) { const p = P.plan(id); if (!p) return; if (!p.taille) { aller('coins/' + id, { remplace: true }); return; }
-      let mort = false, img, C = null, url, marques = [], voit = false, suivi; const ps = passages(p), pts = p.points, zp = $('#zp');
-      const garde = async () => { P.majGpxIA(p); await P.garde(p); suisPlan(p); }, ici_ = (q) => ps.versPlan(q.p);
+      let mort = false, img, C = null, url, marques = [], voit = false, suivi; const ps = passages(p), pts = p.points, zp = $('#zp'), parti = () => mort || !zp.isConnected;
+      const garde = async () => { await P.garde(p); suisPlan(p); }, ici_ = (q) => ps.versPlan(q.p);
       /* dès que le plan est calé, la carte va d'elle-même à l'endroit visé sur la photo */
       const accompagne = () => { clearTimeout(suivi); suivi = setTimeout(() => { const f = !mort && C && reglages.lie && img && caler(p); if (!f || f.mirrored) return; const c = v.center(); if (c.x < 0 || c.y < 0 || c.x > p.taille.l || c.y > p.taille.h) return; const g = pixelToLonLat(f.matrix, c.x, c.y), m = Math.sqrt(Math.abs(f.matrix.a * f.matrix.e - f.matrix.b * f.matrix.d)) / v.scale; C.m.easeTo({ center: [g.lon, g.lat], zoom: Math.min(18, Math.log2(40075016.7 / 512 / m)), duration: 350 }); }, 120); };
       const v = new ImageViewport(zp, { background: '#2b2620', padding: 8, maxScale: 6, allowCenterOut: true, onViewChange: accompagne,
@@ -131,42 +134,51 @@ export default {
         ici: async () => { const b = $('#bici'); b.classList.add('actif'); const c = await currentPosition(); b.classList.remove('actif'); if (!C || mort) return; if (!c) return toast(T('Position pas encore connue')); C.position(c); C.m.jumpTo({ center: [c.longitude, c.latitude], zoom: Math.max(C.m.getZoom(), 14) }); },
         lieu: () => { if (!enLigne() && !H.zoneIci()) return toast(T('La recherche a besoin du réseau')); feuilleLieu((o) => { if (C) vaLieu(C, o); }); } };
       const place = async () => { suisPlan(p); const ap = precision(p); await aller('verif/' + id); toast(ap ? T('Plan placé tout seul, à environ {d}', { d: distance(arrondi(ap.metres)) }) : T('Plan placé tout seul')); };
+      const sur = T('Recherche du plan sur la carte…');
+      /** Autour d'un lieu donné. Les noms déjà lus servent encore : ils sont comparés à ceux de la carte à cet endroit. */
       async function seul(lieu) {
-        try { await occupe(T('Recherche du plan sur la carte…'), (avance, signal) => affineTout(p, { lieu, avance, signal }), { stop: T('Arrêter') }); if (!mort) await place(); }
-        catch (e) { console.info('placement', e); if (mort || e.code === 'annule') return; if (C) C.m.jumpTo({ center: [lieu.lon, lieu.lat], zoom: Math.max(12, C.m.getZoom()) }); toast(e.code === 'affinage' ? T('Endroit non reconnu. Essayez avec un lieu au milieu du plan, ou placez deux repères.') : dit(e)); }
+        p.zone = { lon: lieu.lon, lat: lieu.lat, nom: lieu.nom || '' };
+        try {
+          const ok = await occupe(sur, async (avance, signal) => {
+            const essaie = (q, o = {}) => affineTout(p, { lieu: q, signal, avance: (v) => avance(v, sur), ...o }); try { await essaie(lieu); return true; } catch (e) { if (e.code !== 'affinage') throw e; }
+            return dejaLu(p) && !!(await placeParNoms(p, null, { essaie, signal, proches: [lieu], enLigne: false })).place;
+          }, { stop: T('Arrêter') });
+          if (parti()) return; if (ok) return await place(); throw Object.assign(new Error('zone'), { code: 'affinage' });
+        } catch (e) { console.info('placement', e); if (mort || e.code === 'annule') return; if (C) C.m.jumpTo({ center: [lieu.lon, lieu.lat], zoom: Math.max(12, C.m.getZoom()) }); toast(e.code === 'affinage' ? T('Endroit non reconnu. Essayez avec un lieu au milieu du plan, ou placez deux repères.') : dit(e)); }
       }
-      /** Sans rien demander : l'endroit de la photo, puis les noms écrits sur le plan, puis ma position si elle est déjà permise. */
+      /** Du plus rapide au plus lent : l'endroit indiqué ou celui de la photo, les noms du plan comparés à la carte de ces endroits, puis ces noms cherchés dans le monde. */
       async function auto({ noms = false } = {}) {
-        const sur = T('Recherche du plan sur la carte…'), textes = { outil: T('Préparation du lecteur de noms, une seule fois…'), lecture: T('Lecture des noms du plan…'), region: T('Recherche de ces noms dans le monde…'), carte: sur }; let droit = p.quarts, dernier = null;
+        const textes = { outil: T('Préparation du lecteur de noms, une seule fois…'), lecture: T('Lecture des noms du plan…'), region: T('Recherche de ces noms dans le monde…'), carte: sur }; let droit = p.quarts, dernier = null;
+        note('auto', id); /* effacé à la fin : s'il en reste une trace à l'ouverture, la page a été coupée en route */
         try {
           const ok = await occupe(sur, async (avance, signal) => {
             const essaie = (lieu, o = {}) => affineTout(p, { lieu, signal, avance: (v) => avance(v, sur), ...o }), tente = async (l) => { try { await essaie(l); return true; } catch (e) { if (e.code !== 'affinage') throw e; dernier = l; return false; } };
-            if (p.lieu && !noms && await tente(p.lieu)) return true;
-            const permis = await dejaPermis(), moi = permis ? currentPosition({ timeout: 6000 }) : Promise.resolve(null); let r = null;
-            if (enLigne() || await pret()) try { const c = await moi; r = await placeParNoms(p, await P.fichier(id, 'photo'), { essaie, signal, enLigne: enLigne(), pres: p.lieu || (c && { lon: c.longitude, lat: c.latitude }), dis: (e, v) => avance(v, textes[e]), tourne: async (q) => { p.quarts = ((p.quarts || 0) + q) % 4; await prepare(p); await P.garde(p); } }); p.nomsLus = r.noms.slice(0, 6).map((n) => n.q); await P.garde(p); if (r.place) return true; } catch (e) { signal.throwIfAborted(); console.warn('lecture des noms', e); }
-            const c = await moi; return c && !noms ? tente({ lon: c.longitude, lat: c.latitude }) : false;
+            const surs = [p.zone, p.lieu].filter(Boolean), lisible = enLigne() || await pret(), droit = p.coinsMain || !lisible; /* un plan pas encore vérifié à l'œil est peut-être de travers : ses textes le diront d'abord */
+            if (droit && !noms) for (const l of surs) if (await tente(l)) return true;
+            const moi = await dejaPermis() ? currentPosition({ timeout: 6000 }).then((c) => c && { lon: c.longitude, lat: c.latitude }) : Promise.resolve(null); let r = null;
+            if (lisible) try { r = await placeParNoms(p, await P.fichier(id, 'photo'), { essaie, signal, enLigne: enLigne(), dabord: noms ? [] : surs, essaye: droit, zone: p.zone, proches: [...surs, await moi, dernierLieu(id)].filter(Boolean), dis: (e, v) => avance(v, textes[e]), tourne: async (q) => { p.quarts = ((p.quarts || 0) + q) % 4; await prepare(p); await P.garde(p); } }); p.nomsLus = r.noms.slice(0, 6).map((n) => n.q); await P.garde(p); if (r.place) return true; } catch (e) { signal.throwIfAborted(); console.warn('lecture des noms', e); }
+            const c = await moi; return c && !noms ? tente(c) : false;
           }, { stop: T('Placer les repères moi-même') });
-          if (mort) return; if (ok) return await place(); if (p.quarts !== droit) rend(); feuilleSeul(p, { rate: true });
-        } catch (e) { if (mort) return; if (p.quarts !== droit) rend(); if (e.code === 'annule') return; console.warn(e); toast(dit(e)); }
+          if (parti()) return; if (ok) return await place(); if (p.quarts !== droit) await rend(); feuilleSeul(p, { rate: true });
+        } catch (e) { if (parti()) return; if (p.quarts !== droit) await rend(); if (e.code === 'annule') return; console.warn(e); toast(dit(e)); }
+        finally { note('auto', null); }
       }
-      maj(); if (!pts.length && !p.seulVu && (enLigne() || H.zoneIci())) { p.seulVu = true; lourd().then((l) => { if (mort) return; if (l && !p.lieu) feuilleSeul(p, { pese: true }); else auto(); }); } const blob = await P.fichier(id, 'plan'); if (mort || !blob) return; url = URL.createObjectURL(blob); enToile(blob).then((c) => { if (mort) return libere(c); img = c; v.setImage(c); });
-      const b = P.emprise(p); creeCarte($('#zm'), { b, options: { dragRotate: false, touchPitch: false, ...(b ? {} : p.lieu ? { center: [p.lieu.lon, p.lieu.lat], zoom: 13 } : {}) } }).then((c) => { if (mort || !c) return c?.detruit(); C = c; c.m.touchZoomRotate.disableRotation(); c.opacite = 60; if (p.gpx) c.trace(p.gpx.segments); maj(); if (!b && !p.lieu) dejaPermis().then((ok) => ok && currentPosition()).then((k) => { if (k && !mort && !P.emprise(p)) { c.position(k); c.m.jumpTo({ center: [k.longitude, k.latitude], zoom: 13 }); } }); }).catch((e) => { console.warn(e); toast(T('La carte ne s’affiche pas sur cet appareil.')); });
+      maj(); const coupe = note('auto') === id; if (coupe) note('auto', null);
+      if (!pts.length && coupe) { p.seulVu = true; feuilleSeul(p, { coupe }); } else if (!pts.length && !p.seulVu && (enLigne() || H.zoneIci())) { p.seulVu = true; P.garde(p); const f = lourd().then((l) => { if (mort) return; if (l && !p.lieu && !p.zone) feuilleSeul(p, { pese: true }); else return auto(); }); if (ios || android) { await f; if (parti()) return void v.destroy(); } /* téléphone : la photo et la carte ne s'ouvrent qu'après, pour garder de la mémoire */ } const blob = await P.fichier(id, 'plan'); if (mort || !blob) return; url = URL.createObjectURL(blob); enToile(blob).then((c) => { if (mort) return libere(c); img = c; v.setImage(c); });
+      const b = P.emprise(p); creeCarte($('#zm'), { b, options: { dragRotate: false, touchPitch: false, ...(b ? {} : p.zone || p.lieu ? { center: [(p.zone || p.lieu).lon, (p.zone || p.lieu).lat], zoom: 13 } : {}) } }).then((c) => { if (mort || !c) return c?.detruit(); C = c; c.m.touchZoomRotate.disableRotation(); c.opacite = 60; if (p.gpx) c.trace(p.gpx.segments); maj(); if (!b && !p.lieu && !p.zone) dejaPermis().then((ok) => ok && currentPosition()).then((k) => { if (k && !mort && !P.emprise(p)) { c.position(k); c.m.jumpTo({ center: [k.longitude, k.latitude], zoom: 13 }); } }); }).catch((e) => { console.warn(e); toast(T('La carte ne s’affiche pas sur cet appareil.')); });
       return () => { mort = true; clearTimeout(suivi); v.destroy(); C?.detruit(); if (url) URL.revokeObjectURL(url); libere(img); }; } },
 
   verif: { onglet: 'plans', large: 1, html: avec((p) => { const pr = precision(p), l = (i, a, b, dr) => `<div class="lig serre"><span class="vert">${ic(i, 'f')}</span><span class="t"><b>${a}</b><small>${b}</small></span>${dr}</div>`, tr = p.gpx?.segments.length, deja = dansPaquet(p), b = P.emprise(p), n = b && tuilesBoite(marge(b));
     return `${tete(T('Vérifier le plan'), { ret: 'plans' })}<div class="cote-pc"><div class="zone" id="zv"><span class="etiq">${esc(p.nom)}</span><div class="fl-a hd">${rond('layers', T('Calques'), { k: 'ombre', fait: 'calques:' + p.id })}</div>${OSM}</div><div class="panneau bord">
     ${l('crop_free', T('Photo redressée'), T('Un bord de travers ? Reprenez les coins'), btn(T('Corriger'), { k: 'txt', va: 'coins/' + p.id }))}
     ${l('my_location', T('Calage'), pr ? (pr.mauvais ? T('Écart d’environ {d}, à corriger', { d: distance(arrondi(pr.metres)) }) : T('Précis à environ {d}', { d: distance(arrondi(pr.metres)) })) : T('Précision inconnue avec 2 points'), btn(T('Corriger'), { k: 'txt', va: 'calage/' + p.id }))}
-    ${tr ? l('route', T('Tracé GPX'), distance(p.gpx.distance), `<span class="lot">${btn(T('Corriger'), { k: 'txt', fait: 'corrige:' + p.id })}${btn(T('Retirer'), { k: 'txt', fait: 'gpx-retire' })}</span>`) : l(p.trait ? 'layers' : 'route', T('Sans GPX'), p.trait ? T('Trait détaché par l’IA, toujours net') : T('Facultatif'), p.trait ? btn(T('Remettre'), { k: 'txt', fait: 'gpx-remet' }) : btn(T('Ajouter'), { k: 'txt', fait: 'gpx-ajoute:' + p.id }))}
-    ${p.trait && p.gpxIA && reglages.cleIA && enLigne() ? l('auto_awesome', T('Trait imprécis ?'), T('L’IA le relit de plus près, 1 demande'), btn(T('Relire'), { k: 'txt', fait: 'trait-relit' })) : ''}
+    ${tr ? l('route', T('Tracé GPX'), distance(p.gpx.distance), `<span class="lot">${btn(T('Corriger'), { k: 'txt', fait: 'corrige:' + p.id })}${btn(T('Retirer'), { k: 'txt', fait: 'gpx-retire' })}</span>`) : l('route', T('Sans GPX'), T('Facultatif'), btn(T('Ajouter'), { k: 'txt', fait: 'gpx-ajoute:' + p.id }))}
     ${deja ? l('download_for_offline', T('Carte hors ligne'), T('Déjà comprise dans {n}', { n: esc(deja.nom) }), '') : n > MAX_ZONE ? l('download_for_offline', T('Carte hors ligne'), T('Zone trop grande : choisissez-la dans Réglages'), '') : l('download_for_offline', T('Carte hors ligne'), n ? T('La zone du plan, environ {n} Mo', { n: enMo(n) }) : '', inter(p.horsLigne, T('Garder la carte hors ligne'), 'hl:' + p.id))}
     ${btn(T('Enregistrer'), { k: 'xl bloc haut-16', i: 'check', fait: 'enregistre' })}</div></div>`; }),
     apres(id, rend) { const p = P.plan(id); if (!p) return; if (!P.estCale(p)) { aller('calage/' + id, { remplace: true }); return; } let C, mort = false;
       creeCarte($('#zv'), { b: P.emprise(p) }).then(async (c) => { if (mort || !c) return c?.detruit(); C = c; carteVisible = c; await c.plan(p, { reglable: true }); }).catch(() => toast(T('La carte ne s’affiche pas sur cet appareil.')));
       this.actions = {
-        'gpx-retire': async () => { const g = p.gpx, ia = p.gpxIA, e = p.edit; Object.assign(p, { gpx: P.sansTrace(g), edit: null, gpxRetire: true, gpxIA: ia }); await P.garde(p); rend(); toast(T('Tracé retiré'), [T('Annuler'), async () => { Object.assign(p, { gpx: g, edit: e, gpxRetire: false }); await P.garde(p); if (ici() === 'verif/' + id) rend(); }]); },
-        'gpx-remet': async () => { Object.assign(p, { gpxIA: true, gpxRetire: false, edit: null }); P.majGpxIA(p); await P.garde(p); rend(); },
-        'trait-relit': async () => { try { const t = await occupe(T('L’IA relit le trait…'), async () => relitTrait(p, await P.fichier(id, 'plan'))); if (!t.length) return toast(T('Le trait n’a pas été trouvé. Rien n’a changé.')); p.trait = await affineTrait(p, t, await P.fichier(id, 'plan')).catch(() => t); P.majGpxIA(p); await P.garde(p); rend(); toast(T('Tracé relu')); } catch (e) { console.warn(e); toast(dit(e)); } },
+        'gpx-retire': async () => { const g = p.gpx, e = p.edit; Object.assign(p, { gpx: P.sansTrace(g), edit: null }); delete p.trait; delete p.gpxIA; await P.garde(p); rend(); toast(T('Tracé retiré'), [T('Annuler'), async () => { Object.assign(p, { gpx: g, edit: e }); await P.garde(p); if (ici() === 'verif/' + id) rend(); }]); },
         enregistre: async () => { p.fini = true; await P.garde(p); suisPlan(p); await repart('suivre/' + id); toast(T('Plan enregistré')); } };
       return () => { mort = true; if (carteVisible === C) carteVisible = null; C?.detruit(); }; } },
 };
@@ -174,7 +186,7 @@ export default {
 /* ---- calques, partagés avec l'écran de suivi ---- */
 let carteVisible = null; export const montreSur = (c) => { carteVisible = c; };
 export const actionsCalques = {
-  calques: (id) => { const p = P.plan(id); if (!p) return; const k = reglages.calques, f = P.aPhoto(p) && P.estCale(p), l = [['papier', T('Plan papier'), f], ['carte', T('Carte autour du plan'), 1], ['trace', p.gpx ? T('Tracé') : T('Trait du plan'), p.gpx?.segments.length || (p.trait && f)], ['pois', T('Points d’intérêt'), p.gpx?.waypoints.length]].filter((x) => x[2]);
+  calques: (id) => { const p = P.plan(id); if (!p) return; const k = reglages.calques, f = P.aPhoto(p) && P.estCale(p), l = [['papier', T('Plan papier'), f], ['carte', T('Carte autour du plan'), 1], ['trace', T('Tracé'), p.gpx?.segments.length], ['pois', T('Points d’intérêt'), p.gpx?.waypoints.length]].filter((x) => x[2]);
     feuille(`<div class="bloc-c">${l.map(([c, n]) => `<div class="lig"><span class="t"><b>${n}</b></span>${inter(k[c], n, 'cal:' + c)}</div>`).join('')}</div>${f ? `<div class="bloc-c" id="btransp" ${k.papier ? '' : 'hidden'}><b>${T('Transparence de la photo')}</b><label class="curseur"><span>${ic('map', 's')}${T('Carte')}</span><input type="range" min="0" max="100" value="${reglages.opacite}" id="opacite" aria-label="${T('Opacité de la photo')}"><span>${T('Photo')}${ic('image', 's')}</span></label></div>` : ''}`, T('Calques'));
     $('#opacite')?.addEventListener('input', (e) => { regle({ opacite: +e.target.value }); carteVisible?.regleOpacite(+e.target.value); }); },
   'b:cal': (c, on) => { regle({ calques: { ...reglages.calques, [c]: on } }); carteVisible?.calques(); const z = $('#btransp'); if (z) z.hidden = !reglages.calques.papier; },

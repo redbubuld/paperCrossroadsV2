@@ -64,8 +64,8 @@ function monteEditeur(C, depart, o) {
     inverse: () => { if (t.points.length < 2) return; if (t.troncons.some((x) => x.attend)) return; avant(); t = inverseTrace(t); dessine(); dis(); }, posePoi: (x) => { pose = x; o.surPose?.(true); }, detruit: () => { mort = true; } };
 }
 const edition = (p) => { if (p.edit) return copie(p.edit); return p.gpx ? depuisGpx(p.gpx) : traceVide(); };
-/** Range le tracé dans le plan. Un tracé touché à la main n'est plus jamais remplacé par l'IA. */
-async function garde(p, t) { const g = versGpx(t, p.nom); p.gpx = g.segments.length || g.waypoints.length ? g : null; p.edit = p.gpx ? copie(t) : null; p.gpxIA = false; p.gpxRetire = false; await P.garde(p); }
+/** Range le tracé dans le plan. */
+async function garde(p, t) { const g = versGpx(t, p.nom); p.gpx = g.segments.length || g.waypoints.length ? g : null; p.edit = p.gpx ? copie(t) : null; delete p.gpxIA; delete p.gpxRetire; await P.garde(p); }
 const plusTard = (f, ms) => { let k = null, a; const g = (...x) => { a = x; clearTimeout(k); k = setTimeout(() => { k = null; f(...a); }, ms); }; g.vite = () => { if (k) { clearTimeout(k); k = null; return f(...a); } }; return g; };
 
 const listePois = (t) => (t.pois || []).map((w) => { const y = typePoi(w); return `<div class="lig court"><span class="poi" style="--c:${y.couleur}">${ic(y.icone, 'f')}</span><span class="t"><b>${esc(w.name || y.nom)}</b></span><small>${t.troncons.length ? distance(avancement({ segments: t.troncons.map((x) => x.pts) }, w.lon, w.lat)) : ''}</small></div>`; }).join('') || `<p class="gris petit">${T('Aucun pour l’instant.')}</p>`;

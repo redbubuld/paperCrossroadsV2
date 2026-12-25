@@ -2,7 +2,7 @@
 import { detectCorners } from './calc/cornerdetect.js';
 import { rectifiedSize, rectifyMatrix } from './calc/homography.js';
 import { coinsTournes } from './calc/calage.js';
-import { affineCoins, corrige } from './calc/bords.js';
+import { affineCoins, corrige, lumiere, blanchit } from './calc/bords.js';
 
 const COTE = 3000;
 export const enBlob = (c, type = 'image/jpeg', q = .9) => new Promise((ok, ko) => c.toBlob((b) => (b ? ok(b) : ko(new Error('image'))), type, q));
@@ -54,12 +54,12 @@ export async function redresse(p, blobPhoto, { couleurs = false } = {}) {
 /** Le plan à plat, dans une toile. `blobPhoto` peut être plus grande que la photo gardée : les coins suivent. */
 export async function aPlat(p, blobPhoto, { couleurs = false, cote = 2500 } = {}) {
   const src = await enToile(blobPhoto, 4096), k = src.width / p.photo.l, q = coinsTournes(p.coins.map((e) => ({ x: e.x * k, y: e.y * k })), p.quarts), s = rectifiedSize(q, cote, { width: src.width, height: src.height }), H = rectifyMatrix(q, s.width, s.height);
-  const d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height);
+  const d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height), srcW = src.width, srcH = src.height, jour = couleurs && p.blancs?.length ? lumiere(d.data, srcW, srcH, p.blancs) : null; libere(src); /* la mémoire des téléphones est comptée */
   const buf = await new Promise((ok, ko) => {
     const w = new Worker(new URL('./redresse.worker.js', import.meta.url)); w.onmessage = ({ data }) => { w.terminate(); data.error ? ko(new Error(data.error)) : ok(data.buffer); }; w.onerror = () => { w.terminate(); ko(new Error('redressement')); };
-    w.postMessage({ buffer: d.data.buffer, srcW: src.width, srcH: src.height, H, width: s.width, height: s.height }, [d.data.buffer]);
+    w.postMessage({ buffer: d.data.buffer, srcW, srcH, H, width: s.width, height: s.height }, [d.data.buffer]);
   });
-  libere(src); const px = new Uint8ClampedArray(buf); if (couleurs) corrige(px, s.width, s.height);
+  const px = new Uint8ClampedArray(buf); if (jour) blanchit(px, s.width, s.height, (x, y) => { const z = H[6] * x + H[7] * y + H[8]; return jour((H[0] * x + H[1] * y + H[2]) / z / srcW, (H[3] * x + H[4] * y + H[5]) / z / srcH); }); else if (couleurs) corrige(px, s.width, s.height);
   const c = toile(s.width, s.height); c.getContext('2d').putImageData(new ImageData(px, s.width, s.height), 0, 0); return c;
 }
 

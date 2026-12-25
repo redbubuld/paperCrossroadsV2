@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { caler, precision, calerParLieux, coinsTournes, passages, traitSurCarte, arrondi } from '../js/calc/calage.js';
+import { caler, precision, coinsTournes, passages, traitSurCarte, arrondi } from '../js/calc/calage.js';
 import { rectifiedSize } from '../js/calc/homography.js';
 import { pixelToLonLat, haversine, lonLatToMerc, mercToLonLat } from '../js/calc/georef.js';
 
@@ -27,13 +27,6 @@ test('précision et point mal placé', () => {
   const p = base(); p.points = [point(p, 200, 200, 1, -2), point(p, 1400, 250, -2, 1), point(p, 1300, 950, 1, 1), point(p, 250, 900, 1, 2)];
   const a = precision(p); assert.ok(a.metres > 2 && a.metres < 40, String(a.metres)); assert.equal(a.faux, -1);
   p.points[2] = point(p, 1300, 950, 160, 90); const b = precision(p); assert.equal(b.faux, 2); assert.ok(b.mauvais);
-});
-test('calage par noms de lieux malgré des homonymes et une erreur', () => {
-  const p = base(), l = [[200, 200], [1400, 250], [1300, 950], [250, 900], [800, 500]].map(([x, y], i) => ({ nom: 'L' + i, p: point(p, x, y).p, candidats: [{ lon: 5 + i, lat: 48 }, verite(x + 6, y - 5), { lon: 4.1, lat: 50.1 + i / 50 }] }));
-  l.push({ nom: 'Faux', p: point(p, 600, 800).p, candidats: [verite(100, 100)] });
-  const r = calerParLieux(l, p); assert.equal(r.length, 5); assert.ok(!r.some((x) => x.nom === 'Faux'));
-  assert.ok(loin(pixelToLonLat(caler({ ...p, points: r }).matrix, 700, 700), verite(700, 700)) < 60);
-  assert.deepEqual(calerParLieux(l.slice(0, 2), p), []);
 });
 test('le trait suit le calage', () => { const p = base(), t = passages(p); p.points = [point(p, 200, 200), point(p, 1300, 900)]; p.trait = [[t.versPhoto([500, 500]), t.versPhoto([600, 700])]]; const l = traitSurCarte(p); assert.ok(loin({ lon: l[0][1][0], lat: l[0][1][1] }, verite(600, 700)) < 1); });
 test('arrondi lisible', () => assert.deepEqual([2, 13, 97, 104, 1234].map(arrondi), [5, 15, 95, 100, 1200]));

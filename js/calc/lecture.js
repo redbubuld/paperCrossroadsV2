@@ -40,11 +40,12 @@ const lisible = (r) => r.l > r.h * 1.3 && r.h > 7;
  * `det(f32, [1,3,H,W])` -> Float32Array. Renvoie { texte, note, x, y, l, h, a }[].
  */
 export async function lit(im, { det, rec, lettres, penche = 25 }) { const { width: W, height: H } = im; return litLignes(im, rectangles(await det(entree(im, W, H), [1, 3, H, W]), W, H).filter((r) => lisible(r) && Math.abs(r.a) < penche * Math.PI / 180).sort((a, b) => b.h - a.h).slice(0, 26), rec, lettres); }
-/** Dans quel sens tourner l'image pour que ses textes soient droits : 0 à 3 quarts de tour vers la droite, ou null si rien n'est sûr. */
+/** Ce que disent les textes d'un morceau sur le sens du plan : un poids pour chacun des 0 à 3 quarts de tour vers la droite à lui donner. */
 export async function sensTexte(im, { det, rec, lettres }) {
-  const { width: W, height: H } = im, l = rectangles(await det(entree(im, W, H), [1, 3, H, W]), W, H).filter((r) => lisible(r) && r.l > r.h * 2).sort((a, b) => b.l * b.h - a.l * a.h).slice(0, 24); if (l.length < 2) return null;
-  const v = [0, 0, 0, 0]; for (const q of await litLignes(im, l.flatMap((r) => [r, { ...r, a: r.a + Math.PI }]), rec, lettres)) { const s = Math.round(q.a / (Math.PI / 2)); if (Math.abs(q.a - s * Math.PI / 2) < .3 && q.texte.length > 2) v[((-s % 4) + 4) % 4] += Math.max(0, q.note - .5) * Math.min(12, q.texte.length); }
-  const t = v.reduce((a, b) => a + b, 0), k = v.indexOf(Math.max(...v)); return t > 3 && v[k] > t * .65 ? k : null;
+  const { width: W, height: H } = im, l = rectangles(await det(entree(im, W, H), [1, 3, H, W]), W, H).filter((r) => lisible(r) && r.l > r.h * 2).sort((a, b) => b.l * b.h - a.l * a.h).slice(0, 24); const v = [0, 0, 0, 0]; if (!l.length) return v;
+  for (const q of await litLignes(im, l.flatMap((r) => [r, { ...r, a: r.a + Math.PI }]), rec, lettres)) { const s = Math.round(q.a / (Math.PI / 2)); if (Math.abs(q.a - s * Math.PI / 2) < .3 && q.texte.length > 2) v[((-s % 4) + 4) % 4] += Math.max(0, q.note - .5) * Math.min(12, q.texte.length); } return v;
 }
+/** Le sens que ces poids désignent, ou null si rien n'est sûr. */
+export function tranche(v, { mini = 3, part = .65 } = {}) { const t = v.reduce((a, b) => a + b, 0), k = v.indexOf(Math.max(...v)); return t > mini && v[k] > t * part ? k : null; }
 /** Morceaux qui couvrent l'image en se recouvrant un peu : [x, y, l, h]. */
 export function morceaux(W, H, cote, bande) { const f = (T) => { if (T <= cote) return [0]; const n = Math.ceil((T - bande) / (cote - bande)); return Array.from({ length: n }, (_, i) => Math.round(i * (T - cote) / (n - 1))); }; return f(H).flatMap((y) => f(W).map((x) => [x, y, Math.min(cote, W), Math.min(cote, H)])); }

@@ -51,3 +51,36 @@ export function corrige(px, w, h) {
       let r = T[0][px[o]] * e, g = T[1][px[o + 1]] * e, b = T[2][px[o + 2]] * e; const l = r * .3 + g * .59 + b * .11; r = l + (r - l) * 1.4; g = l + (g - l) * 1.4; b = l + (b - l) * 1.4;
       px[o] = courbe[Math.min(2048, Math.max(0, r * 1024)) | 0]; px[o + 1] = courbe[Math.min(2048, Math.max(0, g * 1024)) | 0]; px[o + 2] = courbe[Math.min(2048, Math.max(0, b * 1024)) | 0]; } }
 }
+
+/**
+ * Couleur du papier vierge en tout point de la photo, d'après des points posés sur du blanc : c'est la lumière qui éclaire le plan.
+ * `blancs` : [x, y] de 0 à 1. Les points tombés sur un reflet, une encre ou le décor sont écartés. Renvoie f(x, y) → [r, v, b], ou null s'il en reste trop peu.
+ */
+export function lumiere(px, w, h, blancs) {
+  const R = Math.max(3, Math.round(Math.max(w, h) * .004)), med = (l) => l.sort((a, b) => a - b)[l.length >> 1]; let v = [];
+  for (const [x, y] of blancs) {
+    const X = Math.round(x * (w - 1)), Y = Math.round(y * (h - 1)), c = [[], [], []]; let brule = 0, n = 0;
+    for (let j = Math.max(0, Y - R); j <= Math.min(h - 1, Y + R); j++) for (let i = Math.max(0, X - R); i <= Math.min(w - 1, X + R); i++) { const o = (j * w + i) * 4; n++; if (px[o] > 250 && px[o + 1] > 250 && px[o + 2] > 250) brule++; for (let k = 0; k < 3; k++) c[k].push(px[o + k]); }
+    if (!n || brule > n * .2) continue; const m = c.map((l) => { l.sort((a, b) => a - b); return l[(l.length * .6) | 0]; }), g = c[1]; if (Math.min(...m) < 45 || g[(n * .85) | 0] - g[(n * .3) | 0] > 40) continue; v.push({ x, y, l: m.map(Math.log) });
+  }
+  if (v.length < 2) return null; const teinte = (q) => [q.l[0] - q.l[1], q.l[2] - q.l[1]], t = [0, 1].map((k) => med(v.map((q) => teinte(q)[k]))), clair = med(v.map((q) => q.l[1]));
+  v = v.filter((q) => teinte(q).every((a, k) => Math.abs(a - t[k]) < .16) && q.l[1] > clair - .7); if (v.length < 2) return null;
+  /* une pente douce sur tout le plan, puis ce que chaque point garde de particulier autour de lui */
+  const plan = (k) => { const m = [0, 0, 0].map((_, i) => v.reduce((s, q) => s + [q.x, q.y, q.l[k]][i], 0) / v.length); if (v.length < 4) return [m[2], 0, 0, m]; let a = .02, b = 0, c = .02, d = 0, e = 0; for (const q of v) { const x = q.x - m[0], y = q.y - m[1], z = q.l[k] - m[2]; a += x * x; b += x * y; c += y * y; d += x * z; e += y * z; } const D = a * c - b * b; return [m[2], (d * c - e * b) / D, (e * a - d * b) / D, m]; };
+  const P = [0, 1, 2].map(plan), en = (k, x, y) => P[k][0] + P[k][1] * (x - P[k][3][0]) + P[k][2] * (y - P[k][3][1]), bas = [0, 1, 2].map((k) => Math.min(...v.map((q) => q.l[k])) - .15), haut = [0, 1, 2].map((k) => Math.max(...v.map((q) => q.l[k])) + .1); v.forEach((q) => { q.r = q.l.map((a, k) => a - en(k, q.x, q.y)); });
+  return (x, y) => { const p = v.map((q) => Math.exp(-((q.x - x) ** 2 + (q.y - y) ** 2) / .045)), S = p.reduce((a, b) => a + b, .35); const c = [0, 1, 2].map((k) => Math.exp(Math.min(haut[k], Math.max(bas[k], en(k, x, y) + v.reduce((s, q, i) => s + q.r[k] * p[i], 0) / S)))), m = Math.max(c[0], c[1]); if (c[2] > m) c[2] = m + (c[2] - m) * .3; return c; }; /* le papier blanc contient un azurant : il est plus bleu que la lumière, et tout corriger jaunirait les encres */
+}
+
+/** Le papier redevient blanc partout, les encres gardent leur teinte. `papier(x, y)` : couleur du blanc en ce pixel du plan. Travaille sur place. */
+export function blanchit(px, w, h, papier) {
+  const n = 16, G = [0, 1, 2].map(() => new Float32Array((n + 1) * (n + 1))); for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) papier(i * w / n, j * h / n).forEach((v, k) => { G[k][j * (n + 1) + i] = 1 / v; });
+  const pas = Math.max(1, Math.round(Math.sqrt(w * h / 60000))), H = new Uint32Array(512); let total = 0;
+  const gain = (k, x, y) => { const X = x * n / w, Y = y * n / h, i = X | 0, j = Y | 0, a = X - i, b = Y - j, o = j * (n + 1) + i, g = G[k]; return (g[o] * (1 - a) + g[o + 1] * a) * (1 - b) + (g[o + n + 1] * (1 - a) + g[o + n + 2] * a) * b; };
+  for (let y = 0; y < h; y += pas) for (let x = 0; x < w; x += pas) { const o = (y * w + x) * 4; H[Math.min(511, Math.max(px[o] * gain(0, x, y), px[o + 1] * gain(1, x, y), px[o + 2] * gain(2, x, y)) * 256 | 0)]++; total++; }
+  let s = 0, noir = 0; while (noir < 90 && (s += H[noir]) < total * .004) noir++; const z = noir / 256 * .85, e = 1 / (.97 - z), T = new Uint8ClampedArray(1025); for (let i = 0; i <= 1024; i++) T[i] = Math.round(252 * (i / 1024) ** .82); /* les encres foncées s'éclaircissent, les noms restent lisibles */
+  const ton = (q) => T[q <= 0 ? 0 : q >= 1 ? 1024 : (q * 1024) | 0];
+  for (let y = 0, o = 0; y < h; y++) for (let i = 0; i < n; i++) {
+    const x0 = Math.ceil(i * w / n), x1 = Math.min(w, Math.ceil((i + 1) * w / n)), g = [0, 1, 2].map((k) => gain(k, Math.min(x0, w - .001), y)), d = [0, 1, 2].map((k) => (gain(k, Math.min(w - .001, (i + .999) * w / n), y) - g[k]) / (w / n));
+    for (let x = x0, t = 0; x < x1; x++, t++, o += 4) { let r = (px[o] * (g[0] + d[0] * t) - z) * e, v = (px[o + 1] * (g[1] + d[1] * t) - z) * e, b = (px[o + 2] * (g[2] + d[2] * t) - z) * e; const l = r * .3 + v * .59 + b * .11; r = l + (r - l) * 1.3; v = l + (v - l) * 1.3; b = l + (b - l) * 1.3; px[o] = ton(r); px[o + 1] = ton(v); px[o + 2] = ton(b); }
+  }
+}

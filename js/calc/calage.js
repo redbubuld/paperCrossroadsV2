@@ -59,38 +59,6 @@ export function precision(plan) {
 /** Arrondi lisible : 5 m sous 100 m, 10 m sous 1 km, 100 m au-delà. */
 export const arrondi = (m) => { const p = m < 100 ? 5 : m < 1000 ? 10 : 100; return Math.max(5, Math.round(m / p) * p); };
 
-/**
- * Calage à partir de noms de lieux lus sur le plan. Un nom peut désigner plusieurs endroits, et l'IA peut se tromper :
- * on cherche la position qui met d'accord le plus de lieux, puis on écarte les autres.
- * @param lieux [{ nom, p:[x,y] photo 0-1, candidats:[{lon,lat}] }]
- * @returns [{ p, gps, nom }] ou [] si moins de 3 lieux s'accordent
- */
-export function calerParLieux(lieux, plan) {
-  const t = passages(plan); if (!t) return [];
-  const L = lieux.filter((l) => l.candidats.length).map((l) => { const [x, y] = t.versPlan(l.p); return { ...l, pixel: { x, y } }; });
-  const cote = Math.max(plan.taille.l, plan.taille.h); let mieux = null;
-  const accord = (f) => {
-    const tol = Math.max(60, f.metersPerPixel * cote * .03), bons = []; let somme = 0;
-    for (const l of L) {
-      const g = pixelToLonLat(f.matrix, l.pixel.x, l.pixel.y); let d = Infinity, c = null;
-      for (const k of l.candidats) { const e = haversine(g.lat, g.lon, k.lat, k.lon); if (e < d) { d = e; c = k; } }
-      if (d < tol) { bons.push({ pixel: l.pixel, gps: { lon: c.lon, lat: c.lat }, p: l.p, nom: l.nom }); somme += d / tol; }
-    }
-    return { bons, note: bons.length - somme / Math.max(1, bons.length) };
-  };
-  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
-    if (Math.hypot(L[i].pixel.x - L[j].pixel.x, L[i].pixel.y - L[j].pixel.y) < cote * .12) continue;
-    for (const a of L[i].candidats) for (const b of L[j].candidats) {
-      const f = fitTransform([{ pixel: L[i].pixel, gps: a }, { pixel: L[j].pixel, gps: b }], 'similarity');
-      if (!f || f.metersPerPixel * cote < 200 || f.metersPerPixel * cote > 4e5) continue;
-      const r = accord(f); if (!mieux || r.note > mieux.note) mieux = r;
-    }
-  }
-  if (!mieux || mieux.bons.length < 3) return [];
-  for (let k = 0; k < 3; k++) { const f = fitTransform(mieux.bons, 'similarity'), r = f && accord(f); if (!r || r.note <= mieux.note) break; mieux = r; }
-  return mieux.bons.map(({ p, gps, nom }) => ({ p, gps, nom }));
-}
-
 /** Trait lu dans la photo (0 à 1) → lignes [lon, lat, null] sur la carte. */
 export function traitSurCarte(plan) {
   const f = caler(plan), t = f && passages(plan); if (!t || !plan.trait?.length) return [];

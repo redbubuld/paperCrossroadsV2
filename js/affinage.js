@@ -5,6 +5,7 @@ import { litTuile } from './calc/mvt.js';
 import { accorde, redresseCoins, resume } from './calc/recale.js';
 import { enToile, toile, libere, redresse } from './images.js';
 import { tuile } from './carte.js';
+import { ios, android } from './ui.js';
 
 const TOUR = 2 * Math.PI * 6378137, COUCHES = ['streets', 'land', 'water_polygons', 'ocean', 'water_lines'];
 const LARGEUR = { motorway: 3.4, trunk: 3, primary: 3, secondary: 2.6, tertiary: 2.2, unclassified: 1.6, residential: 1.6, living_street: 1.4, rail: 1.8, light_rail: 1.4, track: 1, path: .8, service: .6, footway: .6, cycleway: .8, pedestrian: 1 };
@@ -31,13 +32,6 @@ function dessine(T, m, w, h, k, trait = k) {
     if (o.genre === 3) { g.globalAlpha = 1; g.fillStyle = bois ? '#0f0' : '#00f'; g.fill(); } else { g.globalAlpha = bleu ? .8 : Math.min(1, .35 + L / 4); g.strokeStyle = bleu ? '#00f' : '#f00'; g.lineWidth = Math.max(1, (bleu ? 1.6 : L) * trait * 1.6 + .5); g.stroke(); } } }
   const d = g.getImageData(0, 0, w, h).data.buffer; libere(c); return d;
 }
-/** Pose le trait lu par l'IA sur la ligne imprimée. `trait` : lignes [x, y] dans la photo (0 à 1). Renvoie le même trait si la couleur ne se détache pas. */
-export async function affineTrait(p, trait, blobPlan) {
-  const t = passages(p); if (!t || !trait?.length) return trait; const c = await enToile(blobPlan, 2000), k = c.width / p.taille.l, lignes = trait.map((l) => l.map((q) => t.versPlan(q).map((v) => v * k))), plan = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data.buffer, { width: w, height: h } = c; libere(c);
-  const f = travailleur(), long = (l) => l.reduce((s, q) => s + q.reduce((a, b, i) => (i ? a + Math.hypot(b[0] - q[i - 1][0], b[1] - q[i - 1][1]) : 0), 0), 0);
-  try { const r = await calcule(f, { plan, w, h, lignes }, [plan]), q = r && long(r.lignes) / (long(lignes) || 1); return r && r.part > .5 && q > .75 && q < 1.7 ? r.lignes.map((l) => l.map(([x, y]) => t.versPhoto([x / k, y / k]))) : trait; } finally { f.terminate(); }
-}
-
 /** Un calcul dans un travailleur, pour ne pas figer l'écran. */
 const travailleur = () => new Worker(new URL('./recale.worker.js', import.meta.url), { type: 'module' });
 const calcule = (w, m, dons) => new Promise((ok, ko) => { w.onmessage = ({ data }) => (data.e ? ko(new Error(data.e)) : ok(data.l)); w.onerror = () => ko(new Error('recale')); w.postMessage(m, dons); });
@@ -76,7 +70,7 @@ const N = 256, COTE = 128, LARGEURS = (a, b) => { const l = []; for (let w = a *
 export async function devineCalage(p, blobPlan, lieu, { largeurs = [1500, 60000], angles = [-4, 0, 4], portee = .55, avance = () => {} } = {}) {
   const W = p.taille.l >= p.taille.h ? COTE : Math.round(COTE * p.taille.l / p.taille.h), H = Math.round(W * p.taille.h / p.taille.l), c = await enToile(blobPlan, 1024), w = c.width, h = c.height, plan = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data.buffer; libere(c);
   const l = lonLatToMerc(lieu.lon, lieu.lat), sol = 1 / Math.cos(lieu.lat * Math.PI / 180), bases = LARGEURS(...largeurs), T = 2 * N, propose = []; let faits = 0;
-  const nb = Math.min(bases.length, Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1))), file = bases.map((b) => b);
+  const nb = Math.min(bases.length, Math.max(1, Math.min(ios || android ? 2 : 4, (navigator.hardwareConcurrency || 2) - 1))), file = bases.map((b) => b);
   await Promise.all(Array.from({ length: nb }, async () => {
     const f = travailleur(); try {
       for (let base; (base = file.pop());) {

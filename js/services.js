@@ -13,19 +13,17 @@ export async function chercheLieux(q, { pres, n = 6 } = {}) {
   const j = await (await prend(u)).json();
   return (j.features || []).map(({ properties: p, geometry: g }) => ({ nom: p.name || p.street || p.city || q, detail: [p.city, p.state, p.country].filter((x, i, l) => x && x !== p.name && l.indexOf(x) === i).join(', '), lon: g.coordinates[0], lat: g.coordinates[1], boite: p.extent }));
 }
-/** Lieux dont le nom ressemble à chacun des textes lus sur un plan. Le service refuse les demandes trop rapprochées : on les espace. */
+/** Lieux dont le nom ressemble à chacun des textes lus sur un plan. `zone` : d'abord ceux de cette région, même petits. Le service refuse les demandes trop rapprochées : on les espace. */
 const NATURE = ['place', 'natural:peak', 'natural:saddle', 'natural:water', 'natural:glacier', 'tourism:alpine_hut'];
-export async function lieuxDesNoms(noms, avance = () => {}, budget = 30000) {
+export async function lieuxDesNoms(noms, { avance = () => {}, zone = null, budget = 30000 } = {}) {
   const o = noms.map(() => []), fin = Date.now() + budget; let rate = 0; for (const [i, q] of noms.entries()) {
     const reste = fin - Date.now(); if (reste < 500 || rate > 2) break; /* service lent ou saturé : on fait avec ce qu'on a */
-    const u = new URL(CONFIG.recherche); u.searchParams.set('q', q); u.searchParams.set('limit', 15); NATURE.forEach((t) => u.searchParams.append('osm_tag', t)); let l = null;
+    const u = new URL(CONFIG.recherche); u.searchParams.set('q', q); u.searchParams.set('limit', 15); NATURE.forEach((t) => u.searchParams.append('osm_tag', t)); if (zone) { u.searchParams.set('lon', zone.lon.toFixed(2)); u.searchParams.set('lat', zone.lat.toFixed(2)); u.searchParams.set('zoom', 9); u.searchParams.set('location_bias_scale', .1); } let l = null;
     for (let k = 0; k < 2 && !l; k++) { await attend(300 + k * 1200); l = await prend(u, Math.min(4500, reste)).then((r) => r.json()).then((j) => (j.features || []).map(({ properties: p, geometry: g }) => ({ nom: p.name || '', lon: g.coordinates[0], lat: g.coordinates[1] }))).catch(() => null); }
     if (l) { o[i] = l; rate = 0; } else rate++; avance((i + 1) / noms.length);
   }
   if (rate > 2 && !o.some((x) => x.length)) throw Object.assign(new Error('reseau'), { code: 'reseau' }); return o;
 }
-/** Cherche une liste de noms sans presser le service. */
-export async function situe(noms, pres) { const o = []; for (const n of noms) { o.push(await chercheLieux(n, { pres, n: 5 }).catch((e) => { if (e.code === 'reseau') throw e; return []; })); await attend(120); } return o; }
 
 /** Chemin à pied entre deux points : [[lon,lat,alt]…]. */
 export async function chemin(a, b) {

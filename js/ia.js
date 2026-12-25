@@ -1,11 +1,9 @@
-/** Lecture du plan par Gemini, avec la clé de l'utilisateur. Une seule demande par photo. */
+/** Correction de la photo par Gemini, avec la clé de l'utilisateur. Une seule demande par photo. */
 import { CONFIG } from '../config.js';
 import { reglages } from './base.js';
-import { enToile, enBlob, toile, libere } from './images.js';
-import { passages, calerParLieux } from './calc/calage.js';
+import { enToile, enBlob, libere } from './images.js';
 import { orderCorners } from './calc/cornerdetect.js';
 import { isConvexQuad } from './calc/homography.js';
-import { situe } from './services.js';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models';
 const erreur = (code, m = code) => Object.assign(new Error(m), { code });
@@ -29,41 +27,20 @@ async function demande(texte, blobs) {
 
 /* Gemini donne ses coordonnées en [y, x], de 0 à 1000. */
 const point = (p) => Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v) && v >= -50 && v <= 1050) ? [Math.min(1, Math.max(0, p[1] / 1000)), Math.min(1, Math.max(0, p[0] / 1000))] : null;
-const ligne = (l) => (Array.isArray(l) ? l : []).map(point).filter(Boolean);
-const lignes = (l) => (Array.isArray(l) ? (l.length && point(l[0]) ? [ligne(l)] : l.map(ligne)) : []).filter((x) => x.length > 1);
-const TRAIT = 'The route is a walking or cycling course overprinted on the map: usually one winding line in a distinctive colour, following small roads and paths. It is not a motorway, main road, railway, river, stream or boundary.';
+const points = (l) => (Array.isArray(l) ? l : []).map(point).filter(Boolean);
 
 /** Nettoie la réponse : tout ce qui est absurde est ignoré plutôt que gardé. */
 export function comprend(v, photo) {
-  let coins = ligne(v?.corners).map(([x, y]) => [x * photo.l, y * photo.h]); coins = coins.length === 4 ? orderCorners(coins).map(([x, y]) => ({ x, y })) : null; if (coins && !isConvexQuad(coins)) coins = null;
-  const region = v?.region && Number.isFinite(v.region.lat) && Number.isFinite(v.region.lon) && Math.abs(v.region.lat) <= 85 && Math.abs(v.region.lon) <= 180 ? { lat: v.region.lat, lon: v.region.lon, nom: String(v.region.name || '') } : null;
-  const lieux = (Array.isArray(v?.places) ? v.places : []).map((o) => ({ nom: String(o?.name || '').trim(), p: point(o?.point) })).filter((o) => o.nom.length > 1 && o.p).slice(0, 14);
-  return { coins, quarts: [0, 90, 180, 270].includes(v?.turn) ? v.turn / 90 : null, trait: lignes(v?.route), lieux, region };
+  let coins = points(v?.corners).map(([x, y]) => [x * photo.l, y * photo.h]); coins = coins.length === 4 ? orderCorners(coins).map(([x, y]) => ({ x, y })) : null; if (coins && !isConvexQuad(coins)) coins = null;
+  return { coins, blancs: points(v?.white).slice(0, 24) };
 }
 
+/** Coins, cadrage, perspective et couleurs, en une seule demande. L'IA montre où regarder ; c'est l'app qui corrige les pixels, donc rien n'est inventé sur le plan. */
 export async function litPlan(photo, blob) {
   const c = await enToile(blob), b = await enBlob(c, 'image/jpeg', .86); libere(c);
-  return comprend(await demande(`This photo shows a printed map sheet, possibly rotated. ${TRAIT} Read everything in one pass and return JSON:
-{"corners":[[y,x] x4],"turn":0|90|180|270,"route":[[[y,x],...],...],"places":[{"name":"...","point":[y,x]}],"region":{"name":"...","lat":0.0,"lon":0.0}}
+  return comprend(await demande(`This photo shows a printed map sheet, possibly rotated, seen at an angle, and badly lit. The app will crop it, remove the perspective and correct its colours from your answer. Return JSON:
+{"corners":[[y,x] x4],"white":[[y,x],...]}
 All [y,x] refer to the photo as given, normalised 0-1000.
-corners: the 4 corners of the printed map area (without its white paper margin), clockwise from the top left of the photo; if one is cut off, the point where the map leaves the photo.
-turn: degrees to rotate the photo clockwise so that the map text reads upright.
-route: the route as one list per continuous line, points in order from start to finish, 150 to 250 points in total, closer together in bends. Empty list if there is no such route.
-places: up to 14 printed names of towns, villages and hamlets, spread over the whole map, exact spelling, point = centre of the settlement itself, not of its label.
-region: the part of the world shown, approximate centre in degrees, or null if unknown.`, [b]), photo);
-}
-
-/** Deuxième demande, seulement si on la veut : le trait relu sur 6 agrandissements envoyés ensemble. */
-export async function relitTrait(p, blobPlan) {
-  const c = await enToile(blobPlan), W = c.width, H = c.height, large = W >= H, nx = large ? 3 : 2, ny = large ? 2 : 3, w = Math.round(W / nx * 1.1), h = Math.round(H / ny * 1.1), o = [], b = [];
-  for (let k = 0; k < 6; k++) { const x = Math.round((W - w) * (k % nx) / (nx - 1)), y = Math.round((H - h) * Math.floor(k / nx) / (ny - 1)), m = toile(w, h); m.getContext('2d').drawImage(c, x, y, w, h, 0, 0, w, h); o.push([x, y]); b.push(await enBlob(m, 'image/jpeg', .88)); libere(m); }
-  libere(c); const v = await demande(`${TRAIT} The 6 images are enlarged pieces of the same map, numbered 1 to 6 in the order given, ${nx} across and ${ny} down, overlapping slightly. In each piece the route may enter and leave several times, or be absent. Return JSON {"pieces":[{"piece":1,"segments":[[[y,x],...],...]},...]}: one list of ordered, closely spaced points per continuous stretch, normalised 0-1000 inside that piece, and an empty list if there is no route.`, b);
-  const t = passages(p), r = []; for (const m of Array.isArray(v?.pieces) ? v.pieces : []) { const q = o[m?.piece - 1]; if (q) for (const l of lignes(m.segments)) r.push(l.map(([x, y]) => t.versPhoto([q[0] + x * w, q[1] + y * h]))); }
-  return r;
-}
-
-/** Cale le plan avec les noms lus, près de la photo, du téléphone ou de la région reconnue. */
-export async function caleAvecLieux(p, lu, pres) {
-  if (lu.lieux.length < 3) return []; const c = await situe(lu.lieux.map((l) => l.nom), pres || lu.region);
-  return calerParLieux(lu.lieux.map((l, i) => ({ ...l, candidats: c[i] })), p);
+corners: the 4 corners of the printed map area itself, without its white paper margin, title block or background, clockwise from the top left of the photo. Follow the printed edges precisely. If a corner is hidden (tape, finger, fold), give the point where the two edges would meet; if it is cut off, the point where the map leaves the photo.
+white: 8 to 20 points lying on blank unprinted white paper, used as colour reference: in the paper margin around the map and, if there are any, in blank areas inside it. Spread them as widely as possible over the sheet, in bright and shaded parts alike. Never on a reflection or glare, on coloured print, on plastic, tape, or on the background.`, [b]), photo);
 }

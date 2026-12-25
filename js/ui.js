@@ -5,6 +5,7 @@ import { CONFIG } from '../config.js';
 export const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 export const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const pc = () => innerWidth >= 900 && innerHeight >= 480;
+export const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), android = /Android/.test(navigator.userAgent);
 export const enLigne = () => navigator.onLine;
 export const V = '#17713a', O = '#b4500b', B = '#2456c9', P = '#5b3fc4', R = '#a3261e', E = '#0f6f75';
 

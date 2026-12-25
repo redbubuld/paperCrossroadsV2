@@ -10,7 +10,7 @@ let tous = []; const minis = new Map(); const ecoute = new Set();
 export const surChangement = (f) => ecoute.add(f);
 
 export async function charge() {
-  tous = await base.tous('plans');
+  tous = await base.tous('plans'); for (const p of tous) if (figeTrait(p)) await base.ecrit('plans', p);
   for (const p of tous) if (p.supprime && Date.now() - p.supprime > JOURS_CORBEILLE * 864e5) await effacePourDeBon(p.id);
 }
 const tri = (a, b) => b.modif - a.modif;
@@ -22,11 +22,11 @@ export function nomUnique(nom, sauf) { let n = nom, i = 2; while (tous.some((p) 
 
 /** Enregistre un plan. `silence` : reçu de Drive, la date n'est pas changée. */
 export async function garde(p, { silence = false } = {}) {
-  if (!silence) p.modif = Date.now(); const i = tous.findIndex((q) => q.id === p.id); if (i < 0) tous.push(p); else tous[i] = p;
+  figeTrait(p); if (!silence) p.modif = Date.now(); const i = tous.findIndex((q) => q.id === p.id); if (i < 0) tous.push(p); else tous[i] = p;
   await base.ecrit('plans', p); if (!silence) ecoute.forEach((f) => f(p));
 }
 export async function cree(o) {
-  const p = { id: crypto.randomUUID(), couleur: COULEURS[tous.length % COULEURS.length], cree: Date.now(), points: [], coins: null, quarts: 0, photo: null, taille: null, trait: null, gpx: null, gpxIA: false, fini: false, horsLigne: true, supprime: null, ...o };
+  const p = { id: crypto.randomUUID(), couleur: COULEURS[tous.length % COULEURS.length], cree: Date.now(), points: [], coins: null, quarts: 0, photo: null, taille: null, gpx: null, fini: false, horsLigne: true, supprime: null, ...o };
   p.nom = nomUnique((o.nom || '').trim() || 'Plan'); await garde(p); return p;
 }
 export const fichier = (id, n) => base.lit('fichiers', `${id}/${n}`);
@@ -44,10 +44,13 @@ export const estCale = (p) => !aPhoto(p) ? !!p.gpx : !!caler(p);
 /** Où reprendre un plan pas fini. */
 export const etape = (p) => p.fini && estCale(p) ? 'navigation' : !aPhoto(p) ? 'navigation' : !p.taille ? 'coins' : estCale(p) ? 'verif' : 'calage';
 
-/** Le GPX tiré par l'IA suit le calage tant que personne ne l'a corrigé à la main. */
-export function majGpxIA(p) {
-  if (!p.gpxIA || p.gpxRetire) return; const l = traitSurCarte(p); if (l.length) p.gpx = summarize({ name: p.nom, segments: l, waypoints: p.gpx?.waypoints || [] });
+/** Les anciennes versions lisaient le tracé par l'IA. Sur un plan terminé, il devient un GPX ordinaire que plus rien ne modifie. Un GPX retiré par l'utilisateur le reste. */
+function figeTrait(p) {
+  if (!p.fini || p.gpxRetire || !(p.trait || p.gpxIA)) return false;
+  if (p.trait && (p.gpxIA || !p.gpx?.segments.length)) { if (!caler(p)) return false; const l = traitSurCarte(p); if (l.length) p.gpx = summarize({ name: p.nom, segments: l, waypoints: p.gpx?.waypoints || [] }); }
+  delete p.trait; delete p.gpxIA; return true;
 }
+
 /* ---- points posés à la main, avec ou sans tracé ---- */
 export async function ajoutePoint(p, w) { p.gpx = summarize({ name: p.nom, segments: [], waypoints: [], ...p.gpx, ...{ waypoints: [...(p.gpx?.waypoints || []), w] } }); p.edit?.pois.push({ ...w }); await garde(p); }
 /** Le même contenu sans le tracé : les points marqués restent. */

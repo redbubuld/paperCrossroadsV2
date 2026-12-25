@@ -25,9 +25,9 @@ export function nomsUtiles(textes, max = 14) {
  * Régions possibles. `trouves[i]` : lieux du monde proposés pour noms[i] ({ nom, lon, lat }).
  * Une région vaut par le nombre de noms différents qu'elle réunit.
  */
-export function regions(noms, trouves, { rayon = 35000, pres = null, max = 8 } = {}) {
+export function regions(noms, trouves, { rayon = 35000, pres = null, poids = .25, max = 8 } = {}) {
   const l = noms.flatMap((n, i) => trouves[i].map((q, k) => ({ i, lon: q.lon, lat: q.lat, nom: q.nom, note: n.note * Math.max(0, (ressemble(n.plat, plat(q.nom)) - .6) / .4) / (1 + k * .06) })).filter((q) => q.note > .05)), o = [];
-  for (const c of l) { const m = new Map(); for (const q of l) { if (Math.abs(q.lat - c.lat) > rayon / 1e5) continue; const d = haversine([c.lon, c.lat], [q.lon, q.lat]); if (d < rayon && (m.get(q.i)?.note ?? 0) < q.note) m.set(q.i, q); } const v = [...m.values()], d = pres ? haversine([pres.lon, pres.lat], [c.lon, c.lat]) : 0; o.push({ lon: c.lon, lat: c.lat, noms: v, note: v.reduce((s, q) => s + q.note, 0) + (v.length - 1) * .5 + (pres ? .25 * Math.exp(-d / 3e5) : 0) }); }
+  for (const c of l) { const m = new Map(); for (const q of l) { if (Math.abs(q.lat - c.lat) > rayon / 1e5) continue; const d = haversine([c.lon, c.lat], [q.lon, q.lat]); if (d < rayon && (m.get(q.i)?.note ?? 0) < q.note) m.set(q.i, q); } const v = [...m.values()], d = pres ? haversine([pres.lon, pres.lat], [c.lon, c.lat]) : 0; o.push({ lon: c.lon, lat: c.lat, noms: v, note: v.reduce((s, q) => s + q.note, 0) + (v.length - 1) * .5 + (pres ? poids * Math.exp(-d / 3e5) : 0) }); }
   o.sort((a, b) => b.note - a.note); const r = []; for (const c of o) if (r.length < max && !r.some((q) => haversine([q.lon, q.lat], [c.lon, c.lat]) < rayon)) r.push(c); return r;
 }
 /**

@@ -26,8 +26,9 @@ function coque(html, o) {
 /** Affiche l'écran du haut de la pile. L'écran quitté rend ses ressources (GPS, carte, écran allumé). */
 async function rendre() {
   const n = ++tour, r = ici(), [nom, id] = r.split('/'), d = E[nom]; if (!d) return aller('plans');
+  if (courant && courant !== r) $('.occupe #arrete')?.click(); /* on quitte l'écran : le travail en cours s'arrête */
   fini?.(); fini = null; const html = await d.html(id); if (n !== tour) return; ferme(); const m = courant === r ? $('.defile')?.scrollTop : 0; courant = r; document.body.className = pc() ? 'pc' : 'tel'; $('#ecran').innerHTML = coque(html, d);
-  if (m) { const z = $('.defile'); if (z) z.scrollTop = m; } const f = d.apres?.(id, () => { if (ici().split('/')[0] === nom) rendre(); }); if (typeof f === 'function') fini = f; else f?.then?.((g) => { if (typeof g !== 'function') return; if (n === tour) fini = g; else g(); });
+  if (m) { const z = $('.defile'); if (z) z.scrollTop = m; } const f = d.apres?.(id, () => (ici().split('/')[0] === nom ? rendre() : undefined)); if (typeof f === 'function') fini = f; else f?.then?.((g) => { if (typeof g !== 'function') return; if (n === tour) fini = g; else g(); });
 }
 const communes = { ...actionsPlan, ...actionsCalques, ferme, retour: (d) => retour(d), 'editeur-ouvre': () => aller(reglages.dernier && P.plan(reglages.dernier) ? 'editeur/' + reglages.dernier : 'editeur') };
 const echoue = (e) => { console.error(e); toast(e?.code === 'plein' ? T('L’appareil n’a plus de place.') : T('Quelque chose n’a pas marché. Réessayez.')); };
@@ -44,7 +45,8 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape') ferme();
   const k = e.key.toLowerCase(); if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y') && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) { const a = E[ici().split('/')[0]].actions?.[k === 'y' || e.shiftKey ? 'trace-refait' : 'trace-annule']; if (a) { e.preventDefault(); a(); } }
 });
-let large = pc(); addEventListener('resize', () => { if (pc() !== large) { large = pc(); rendre(); } });
+/* tourner une tablette change la mise en page : on attend la fin d'un travail en cours pour ne pas le relancer */
+let large = pc(), tard; const ajuste = () => { clearTimeout(tard); if (pc() === large) return; if ($('.occupe')) { tard = setTimeout(ajuste, 400); return; } large = pc(); rendre(); }; addEventListener('resize', ajuste);
 for (const ev of ['online', 'offline']) addEventListener(ev, () => { const n = ici()?.split('/')[0]; if (['plans', 'reglages', 'cartes', 'cle'].includes(n) && !$('#dessus').firstChild && document.activeElement?.tagName !== 'INPUT') rendre(); });
 /* un fichier déposé dans la fenêtre s'ouvre comme un fichier reçu */
 addEventListener('dragover', (e) => e.preventDefault()); addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) recoisFichier(f); });

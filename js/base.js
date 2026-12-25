@@ -19,4 +19,6 @@ export const efface = (t, k) => fait(t, 'readwrite', (s) => s.delete(k));
 const CLE = 'pcr-reglages', DEFAUT = { langue: '', theme: 'auto', cleIA: '', modele: '', modeles: null, dernier: null, allume: true, lie: true, tri: 'recent', utiles: [], allure: 'marche', allures: {}, miles: false, opacite: 55, calques: { papier: true, carte: true, trace: true, pois: true }, droit: false, vue: null, clientGoogle: '', drive: null };
 let r = { ...DEFAUT }; try { r = { ...DEFAUT, ...JSON.parse(localStorage.getItem(CLE) || '{}') }; } catch { /* stockage refusé */ }
 export const reglages = r;
+/** Petites notes de travail : elles survivent si le téléphone recharge la page. `null` efface. */
+export const note = (k, v) => { const c = 'pcr-note-' + k; try { if (v === undefined) return JSON.parse(localStorage.getItem(c)); if (v === null) localStorage.removeItem(c); else localStorage.setItem(c, JSON.stringify(v)); } catch { /* stockage refusé */ } return null; };
 export function regle(o) { Object.assign(r, o); try { localStorage.setItem(CLE, JSON.stringify(r)); } catch { /* stockage refusé */ } }
