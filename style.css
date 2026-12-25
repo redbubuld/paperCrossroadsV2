@@ -216,7 +216,7 @@ canvas.viewport{position:absolute;inset:0;width:100%;height:100%;touch-action:no
 .lig .t b{overflow-wrap:anywhere}.lig.serre{min-height:52px;padding:5px 0}.lig.serre .btn{padding:8px 9px;min-height:44px}.lig.court{min-height:46px;padding:5px 0}.lig.etape{min-height:42px;padding:4px 0;border:0}.lig.etape.apres{opacity:.45}
 .lot{display:flex}.vert{color:var(--pri)}.erreur{color:var(--err);margin-top:8px}.erreur:empty{display:none}
 .rond.cerne{border:1px solid var(--line)}.rond[disabled]{opacity:.4;pointer-events:none}
-.occupe{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.55);color:#fff;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;font-size:17px}
+.occupe{position:fixed;inset:0;z-index:70;padding:24px;text-align:center;background:rgba(0,0,0,.76);color:#fff;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;font-size:17px}
 .toast{position:fixed;bottom:calc(96px + env(safe-area-inset-bottom));display:flex;gap:12px;align-items:center}.toast button{border:0;background:none;font-weight:800;color:inherit;text-decoration:underline;min-height:32px}
 .feuille:focus{outline:0}.feuille{padding-bottom:calc(26px + env(safe-area-inset-bottom))}
 .gris.attente{display:flex;gap:12px;align-items:center}
@@ -259,3 +259,13 @@ select{border:1px solid var(--line);border-radius:12px;background:var(--surf);pa
 
 .puce.affine{border-color:var(--pri);color:var(--pri)}.apercu{border-radius:22px;overflow:hidden;background:var(--surf2);max-height:300px;display:flex}.apercu img{width:100%;object-fit:contain;max-height:300px}.vide .colonne{align-items:stretch}.entre{gap:10px}
 .lig .mail { overflow-wrap: anywhere; }
+
+/* 2.4 : profil touché, position, pages d'un PDF, repère du profil */
+.lien-gps{border:0;background:none;padding:6px 0;margin:-6px 0;min-height:32px;display:inline-flex;align-items:center;gap:4px;font:inherit;font-size:13px;font-weight:700;color:var(--tx);cursor:pointer}.haut-6{margin-top:6px;align-items:center}
+#info{position:relative}#info .relief-svg,#prof .relief-svg{touch-action:none;cursor:crosshair}
+.doigt{position:absolute;pointer-events:none}.doigt i{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--tx)}.doigt span{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);background:var(--noir);color:var(--sur-noir);border-radius:12px;padding:4px 12px;font-weight:700;font-size:14px;white-space:nowrap;margin-bottom:4px}
+.index{width:18px;height:18px;border-radius:50%;background:#1b1b1f;border:4px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.5);pointer-events:none}
+.petit-gros{font-size:20px;user-select:all;-webkit-user-select:all}.coord .petit{margin-top:4px;user-select:text;-webkit-user-select:text}.coord .ms.s{vertical-align:-3px}
+a.btn{text-decoration:none}.titre-l{margin:0 0 8px;font-weight:700}
+.pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}.pages button{border:0;background:none;padding:0;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer}.pages span{width:100%;aspect-ratio:1/1.3;background:var(--surf2);border-radius:12px;overflow:hidden;display:grid;place-items:center}.pages img{max-width:100%;max-height:100%;display:block}
+@media(max-height:680px){.tel .nav-b{gap:6px}.tel .nav-b .rond{width:42px;height:42px}}.lien-gps+span{text-align:end}

@@ -28,8 +28,10 @@ export function currentPosition({ timeout = 8000 } = {}) {
   const d = recente(60000); if (d) return Promise.resolve(d.coords);
   return new Promise((ok) => { let stop; const fin = (c) => { clearTimeout(t); setTimeout(() => stop?.()); ok(c); }, t = setTimeout(() => fin(null), timeout); stop = watchGps((p) => { if (Date.now() - p.timestamp < 300000) fin(p.coords); }, (e) => { if (e.code !== 3) fin(null); }); });
 }
+/** Vrai si la position est déjà autorisée : on peut la lire sans rien demander. */
+export const dejaPermis = async () => { try { return (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch { return false; } };
 /** Réveille le GPS d'avance, seulement si l'utilisateur l'a déjà autorisé. */
-export async function prechauffe() { try { if ((await navigator.permissions.query({ name: 'geolocation' })).state === 'granted' && !abonnes.size) { demarre(); relache(); } } catch { /* navigateur sans cette question */ } }
+export async function prechauffe() { if (await dejaPermis() && !abonnes.size) { demarre(); relache(); } }
 
 const needsPermission = () =>
   typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';

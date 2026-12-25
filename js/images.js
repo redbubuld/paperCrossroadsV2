@@ -17,15 +17,15 @@ export async function enToile(blob, max = Infinity) {
 }
 
 /** Lit une photo. Le HEIC des iPhone est converti ici quand le navigateur ne le connaît pas. */
-export async function litPhoto(f) {
+export async function litPhoto(f, { plat = false } = {}) {
   const gps = await positionPhoto(f).catch(() => null); let c;
   try { c = await enToile(f, COTE); } catch {
     const { heicTo, isHeic } = await import('../lib/heic-to.js');
     if (!(await isHeic(f).catch(() => false))) throw Object.assign(new Error('photo'), { code: 'photo' });
     c = await enToile(await heicTo({ blob: f, type: 'image/jpeg', quality: .92 }), COTE);
   }
-  const blob = await enBlob(c), m = toile(480, 480 * c.height / c.width); m.getContext('2d').drawImage(c, 0, 0, m.width, m.height); const mini = await enBlob(m, 'image/jpeg', .8); libere(m); const coins = detectCorners(c), l = c.width, h = c.height; libere(c);
-  return { blob, mini, photo: { l, h }, gps, trouves: !!coins, coins: coins || [{ x: 0, y: 0 }, { x: l, y: 0 }, { x: l, y: h }, { x: 0, y: h }] };
+  const blob = await enBlob(c), m = toile(480, 480 * c.height / c.width); m.getContext('2d').drawImage(c, 0, 0, m.width, m.height); const mini = await enBlob(m, 'image/jpeg', .8); libere(m); const coins = plat ? [{ x: 0, y: 0 }, { x: c.width, y: 0 }, { x: c.width, y: c.height }, { x: 0, y: c.height }] : detectCorners(c), l = c.width, h = c.height; libere(c);
+  return { blob, mini, fine: Math.max(l, h) >= COTE ? f : null, photo: { l, h }, gps, trouves: !!coins, coins: coins || [{ x: 0, y: 0 }, { x: l, y: 0 }, { x: l, y: h }, { x: 0, y: h }] };
 }
 
 /** Position GPS inscrite dans un JPEG (EXIF), ou null. */
@@ -48,16 +48,19 @@ export async function positionPhoto(f) {
 
 /** Redresse la photo selon les coins et le sens. `couleurs` : corrige aussi teinte et ombres. */
 export async function redresse(p, blobPhoto, { couleurs = false } = {}) {
-  const src = await enToile(blobPhoto), q = coinsTournes(p.coins, p.quarts), s = rectifiedSize(q, 2500, { width: src.width, height: src.height }), H = rectifyMatrix(q, s.width, s.height);
+  const c = await aPlat(p, blobPhoto, { couleurs }), m = toile(480, 480 * c.height / c.width); m.getContext('2d').drawImage(c, 0, 0, m.width, m.height);
+  const r = { plan: await enBlob(c, 'image/jpeg', .9), mini: await enBlob(m, 'image/jpeg', .8), taille: { l: c.width, h: c.height } }; libere(c); libere(m); return r;
+}
+/** Le plan à plat, dans une toile. `blobPhoto` peut être plus grande que la photo gardée : les coins suivent. */
+export async function aPlat(p, blobPhoto, { couleurs = false, cote = 2500 } = {}) {
+  const src = await enToile(blobPhoto, 4096), k = src.width / p.photo.l, q = coinsTournes(p.coins.map((e) => ({ x: e.x * k, y: e.y * k })), p.quarts), s = rectifiedSize(q, cote, { width: src.width, height: src.height }), H = rectifyMatrix(q, s.width, s.height);
   const d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height);
   const buf = await new Promise((ok, ko) => {
     const w = new Worker(new URL('./redresse.worker.js', import.meta.url)); w.onmessage = ({ data }) => { w.terminate(); data.error ? ko(new Error(data.error)) : ok(data.buffer); }; w.onerror = () => { w.terminate(); ko(new Error('redressement')); };
     w.postMessage({ buffer: d.data.buffer, srcW: src.width, srcH: src.height, H, width: s.width, height: s.height }, [d.data.buffer]);
   });
   libere(src); const px = new Uint8ClampedArray(buf); if (couleurs) corrige(px, s.width, s.height);
-  const c = toile(s.width, s.height); c.getContext('2d').putImageData(new ImageData(px, s.width, s.height), 0, 0);
-  const m = toile(480, 480 * s.height / s.width); m.getContext('2d').drawImage(c, 0, 0, m.width, m.height);
-  const r = { plan: await enBlob(c, 'image/jpeg', .9), mini: await enBlob(m, 'image/jpeg', .8), taille: { l: s.width, h: s.height } }; libere(c); libere(m); return r;
+  const c = toile(s.width, s.height); c.getContext('2d').putImageData(new ImageData(px, s.width, s.height), 0, 0); return c;
 }
 
 /** Recale des coins approximatifs (à quelques pour cent près) sur les bords visibles du plan. */

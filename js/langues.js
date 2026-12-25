@@ -13,6 +13,7 @@ export function distance(m) {
   if (reglages.miles) { const mi = m / 1609.344; return mi < .19 ? `${nombre(Math.round(m / .3048 / 50) * 50, 0)} ft` : `${nombre(mi, mi < 100 ? 1 : 0)} mi`; }
   return m < 995 ? `${nombre(m < 100 ? Math.round(m / 5) * 5 : Math.round(m / 10) * 10, 0)} m` : `${nombre(m / 1000, m < 1e5 ? 1 : 0)} km`;
 }
+export const heure = (t) => new Date(t).toLocaleTimeString(active, { hour: '2-digit', minute: '2-digit' });
 /** Durée lisible, arrondie à 5 minutes. */
 export const duree = (min) => { const m = Math.max(5, Math.round(min / 5) * 5), h = Math.floor(m / 60); return h ? `${h} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}` : `${m} min`; };
 export const altitudeTxt = (m) => (reglages.miles ? `${nombre(Math.round(m / .3048), 0)} ft` : `${nombre(Math.round(m), 0)} m`);

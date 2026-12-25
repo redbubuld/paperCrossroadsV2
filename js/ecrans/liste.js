@@ -5,7 +5,9 @@ import * as drive from '../drive.js';
 import { reglages, regle } from '../base.js';
 import { aller, repart, dansPile, ecran } from '../chemin.js';
 import { btn, rond, tete, ic, past, lig, avis, esc, vide, pc, enLigne, MOTIF, $, $$, V, O, B, P as VIO, R, E, feuille, ferme, toast, occupe, choisitFichier, IMAGES, dessinTrace, partage, dit, inter } from '../ui.js';
-import { litPhoto } from '../images.js';
+import { litPhoto, libere } from '../images.js';
+import { retiens } from '../place.js';
+import { estPdf, ouvrePdf, pageEnImage } from '../pdfplan.js';
 import { archivePlan, blobGpx, kmz, lisArchive, recoit, nomFichier, reprend } from '../archive.js';
 import { isGpxText, parseGpx, haversine } from '../calc/gpx.js';
 import { inverseGpx, inverseTrace } from '../calc/trace.js';
@@ -29,12 +31,29 @@ const carte = (p, u, loin) => { const e = etatTxt(p), z = p.gpx?.segments.length
   return `<article class="plan" style="--c:${p.couleur}" data-id="${p.id}">${MOTIF}<div class="haut"><div><small>${quand(p.modif)}</small><b><a href="#/${routePlan(p)}" data-va="${routePlan(p)}">${esc(p.nom)}</a></b></div>${rond('more_vert', T('Actions'), { fait: 'menu:' + p.id })}</div>${u || z ? `<div class="mini">${u ? `<img src="${u}" alt="">` : dessinTrace(p.gpx)}</div>` : ''}<div class="bas">${z ? `<span class="et j">${ic('route')}${distance(p.gpx.distance)}</span>` : ''}${e ? `<span class="et j">${ic('edit')}${e}</span>` : ''}${loin != null ? `<span class="et">${ic('near_me')}${loin < 50 ? T('Ici') : T('À {d}', { d: distance(loin) })}</span>` : ''}${P.aPhoto(p) ? `<span class="et">${ic('map')}${T('Papier')}</span>` : ''}</div></article>`; };
 
 let nom = '', recu = null, cherche = '', image = null;
+/** Un PDF devient l'image de la page choisie ; une image passe telle quelle. null si on referme sans choisir. */
+async function enImage(f) {
+  if (!(await estPdf(f))) return f; const d = await occupe(T('Ouverture du PDF…'), () => ouvrePdf(f)); let n = 1;
+  try {
+    if (d.pages > 1) { n = await choisitPage(d); if (!n) return null; }
+    const g = await occupe(T('Lecture de la page…'), () => pageEnImage(d, n, f.name)); g.plat = true; if (!nom.trim()) nom = f.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 120); return g;
+  } finally { d.ferme(); }
+}
+/** Vignettes des pages, dessinées au fur et à mesure qu'on descend. */
+function choisitPage(d) {
+  return new Promise((ok) => {
+    const z = feuille(`<div class="pages">${Array.from({ length: d.pages }, (_, i) => `<button type="button" data-p="${i + 1}" aria-label="${T('Page {n}', { n: i + 1 })}"><span></span><b>${i + 1}</b></button>`).join('')}</div>`, T('Quelle page est le plan ?')); let file = Promise.resolve(), fini = false;
+    const fin = (n) => { if (fini) return; fini = true; oeil.disconnect(); garde.disconnect(); file.finally(() => ok(n)); };
+    const oeil = new IntersectionObserver((l) => l.filter((e) => e.isIntersecting).forEach(({ target: b }) => { oeil.unobserve(b); file = file.then(async () => { if (fini) return; const c = await d.page(+b.dataset.p, 420), i = new Image(); i.alt = ''; i.src = c.toDataURL('image/jpeg', .8); libere(c); $('span', b).replaceChildren(i); }).catch(() => {}); }), { root: z, rootMargin: '300px' });
+    const garde = new MutationObserver(() => { if (!z.isConnected) fin(0); }); garde.observe($('#dessus'), { childList: true }); $$('[data-p]', z).forEach((b) => { oeil.observe(b); b.onclick = () => { fin(+b.dataset.p); ferme(); }; });
+  });
+}
 /** Photo choisie : le plan est gardé tout de suite, puis préparé. */
 async function photoPour(f, p) {
   try {
-    const l = await occupe(T('Lecture de la photo…'), () => litPhoto(f)), o = { photo: l.photo, coins: l.coins, coinsTrouves: l.trouves, coinsMain: false, quarts: 0, taille: null, points: [], trait: null, couleurs: false, lieu: l.gps, fini: false };
+    const plat = f.plat, l = await occupe(T('Lecture de la photo…'), () => litPhoto(f, { plat })), o = { photo: l.photo, coins: l.coins, coinsTrouves: l.trouves, coinsMain: false, quarts: 0, taille: null, points: [], trait: null, couleurs: false, lieu: l.gps, fini: false, seulVu: false };
     if (p) { Object.assign(p, o); await P.gardeFichier(p.id, 'photo', l.blob); await P.gardeFichier(p.id, 'mini', l.mini); await P.garde(p); } else { const id = crypto.randomUUID(); await P.gardeFichier(id, 'photo', l.blob); await P.gardeFichier(id, 'mini', l.mini); p = await P.cree({ ...o, id, nom }); navigator.storage?.persist?.().catch(() => {}); }
-    nom = ''; image = null; if (reglages.cleIA && enLigne()) { lance(p); await repart('auto/' + p.id); } else await repart('coins/' + p.id);
+    retiens(p.id, l.fine); nom = ''; image = null; if (reglages.cleIA && enLigne()) { lance(p); await repart('auto/' + p.id); } else await repart('coins/' + p.id); if (plat) toast(T('Page ouverte. Gardez seulement la carte, ou toute la page.'));
   } catch (e) { console.warn(e); toast(dit(e)); }
 }
 export async function lisFichier(f) {
@@ -42,8 +61,8 @@ export async function lisFichier(f) {
   if (b[0] === 0x50 && b[1] === 0x4b) { const l = await lisArchive(f); return l.length ? { genre: 'plan', liste: l } : null; }
   if (f.size > 30e6) return null; const t = await f.text(); if (!isGpxText(t)) return null; const g = parseGpx(t); return g.segments.length || g.waypoints.length ? { genre: 'gpx', gpx: g, nom: g.name || f.name.replace(/\.gpx$/i, '') } : null;
 }
-const estImage = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|hei[cf])$/i.test(f.name);
-export async function recoisFichier(f) { if (estImage(f)) { image = f; await (ecran() === 'nouveau' ? repart('nouveau') : aller('nouveau')); return; } try { recu = await occupe(T('Lecture du fichier…'), () => lisFichier(f)); } catch (e) { console.warn(e); recu = null; } recu ??= { genre: 'rate' }; await aller('recu'); }
+const estImage = (f) => /^image\/|\/pdf$/.test(f.type) || /\.(jpe?g|png|webp|hei[cf]|pdf)$/i.test(f.name);
+export async function recoisFichier(f) { if (estImage(f) || await estPdf(f).catch(() => false)) { let g; try { g = await enImage(f); } catch (e) { console.warn(e); return toast(dit(e)); } if (!g) return; image = g; await (ecran() === 'nouveau' ? repart('nouveau') : aller('nouveau')); return; } try { recu = await occupe(T('Lecture du fichier…'), () => lisFichier(f)); } catch (e) { console.warn(e); recu = null; } recu ??= { genre: 'rate' }; await aller('recu'); }
 export const FICHIERS = '.gpx,.zip,application/gpx+xml,application/zip,application/octet-stream,text/xml,application/xml';
 
 const surPlan = (id, f) => { const p = P.plan(id); if (p) return f(p); ferme(); };
@@ -60,9 +79,9 @@ export const actionsPlan = {
   depart: (id) => surPlan(id, (p) => { ferme(); const a = p.gpx?.segments.find((l) => l.length)?.[0], b = P.emprise(p), [lon, lat] = a || [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; window.open(`https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}`, '_blank', 'noopener'); }),
   corrige: (id) => { ferme(); return aller((pc() ? 'editeur/' : 'trace/') + id); },
   'gpx-ajoute': (id, e, rend) => surPlan(id, async (p) => { ferme(); const f = await choisitFichier(FICHIERS); if (!f) return; const r = await lisFichier(f).catch(() => null); if (r?.genre !== 'gpx') return toast(T('Ce fichier n’est pas un GPX.')); r.gpx.waypoints.push(...(p.gpx?.waypoints || [])); Object.assign(p, { gpx: r.gpx, gpxIA: false, gpxRetire: false, edit: null }); await P.garde(p); suisPlan(p); rend(); toast(T('Tracé GPX ajouté')); }),
-  'photo-change': (id) => surPlan(id, (p) => feuille(`${P.aPhoto(p) ? `<p class="gris" style="margin-bottom:14px">${T('Le nom et le GPX restent. Le calage sera à refaire.')}</p>` : ''}<div class="colonne">${pc() ? '' : btn(T('Photographier un plan'), { k: 'xl bloc', i: 'photo_camera', or: 1, fait: 'photo-prend:' + id })}${btn(T('Choisir une image'), { k: 'xl bloc clair', i: 'photo_library', fait: 'photo-choisit:' + id })}</div>`, P.aPhoto(p) ? T('Changer la photo') : T('Ajouter un plan papier'))),
+  'photo-change': (id) => surPlan(id, (p) => feuille(`${P.aPhoto(p) ? `<p class="gris" style="margin-bottom:14px">${T('Le nom et le GPX restent. Le calage sera à refaire.')}</p>` : ''}<div class="colonne">${pc() ? '' : btn(T('Photographier un plan'), { k: 'xl bloc', i: 'photo_camera', or: 1, fait: 'photo-prend:' + id })}${btn(T('Choisir une image ou un PDF'), { k: 'xl bloc clair', i: 'photo_library', fait: 'photo-choisit:' + id })}</div>`, P.aPhoto(p) ? T('Changer la photo') : T('Ajouter un plan papier'))),
   'photo-prend': async (id) => { const p = id && P.plan(id); ferme(); const f = await choisitFichier('image/*', { photo: true }); if (f) await photoPour(f, p); },
-  'photo-choisit': async (id) => { const p = id && P.plan(id); ferme(); const f = await choisitFichier(IMAGES); if (f) await photoPour(f, p); },
+  'photo-choisit': async (id) => { const p = id && P.plan(id); ferme(); const f = await choisitFichier(IMAGES); if (!f) return; let g; try { g = await enImage(f); } catch (e) { console.warn(e); return toast(dit(e)); } if (g) await photoPour(g, p); },
   'photo-recue': async () => { if (image) await photoPour(image); },
   relire: (id, e, rend) => surPlan(id, (p) => { ferme(); lance(p); return ecran() === 'auto' ? rend() : aller('auto/' + id); }),
   renommer: (id) => surPlan(id, (p) => { feuille(`<div class="champ" style="margin-bottom:14px"><input id="renom" aria-label="${T('Nom du plan')}" value="${esc(p.nom)}" maxlength="120" autocomplete="off" autofocus></div>${btn(T('Enregistrer'), { k: 'xl bloc', fait: 'renomme:' + id })}`, T('Renommer')); const i = $('#renom'); i.select(); i.onkeydown = (e) => { if (e.key === 'Enter') $('[data-fait^="renomme:"]').click(); }; }),
@@ -74,7 +93,7 @@ export const actionsPlan = {
   tri: async (k, e, rend) => { if (k === 'pres' && !dernierePosition()) { const c = await occupe(T('Recherche du GPS…'), () => currentPosition()); if (!c) return toast(T('Position pas encore connue')); } regle({ tri: k }); rend(); },
   'recois-fichier': async () => { ferme(); const f = await choisitFichier(FICHIERS); if (f) await recoisFichier(f); },
   'nouveau-papier': () => { ferme(); image = null; return aller('nouveau'); },
-  nouveau: () => feuille(`<div class="bloc-c">${lig('add_a_photo', V, T('Un plan papier'), T('Photo ou image'), '', { fait: 'nouveau-papier' })}${lig('route', O, T('Ouvrir un fichier GPX ou un plan reçu'), '', '', { fait: 'recois-fichier' })}${pc() ? lig('draw', VIO, T('Dessiner un tracé'), '', '', { va: 'editeur' }) : ''}</div>`, T('Nouveau plan')),
+  nouveau: () => feuille(`<div class="bloc-c">${lig('add_a_photo', V, T('Un plan papier'), T('Photo, image ou PDF'), '', { fait: 'nouveau-papier' })}${lig('route', O, T('Ouvrir un fichier GPX ou un plan reçu'), '', '', { fait: 'recois-fichier' })}${pc() ? lig('draw', VIO, T('Dessiner un tracé'), '', '', { va: 'editeur' }) : ''}</div>`, T('Nouveau plan')),
 };
 
 export default {
@@ -89,7 +108,7 @@ export default {
       return drive.surDrive(() => { if (drive.statut.etat !== 'encours' && !$('#dessus').firstChild && document.activeElement !== r) rend(); }); } },
 
   nouveau: { onglet: 'plans', html: () => { const non = !nom.trim(); return `${tete(T('Nouveau plan'), { ret: 'plans' })}<div class="defile"><div class="pad"><div class="bloc-c"><label for="nomp"><b>${T('Nom du plan')}</b></label><div class="champ" style="margin:8px 0 0"><input id="nomp" value="${esc(nom)}" maxlength="120" placeholder="${T('Ex. Balade de dimanche')}" autocomplete="off"></div></div>
-    <div id="suitnom" class="colonne">${image ? `<div class="apercu" id="apercu"></div>${btn(T('Utiliser cette image'), { k: 'xl bloc', i: 'check', or: 1, fait: 'photo-recue', non })}${btn(T('Une autre image'), { k: 'xl bloc clair', i: 'photo_library', fait: 'photo-choisit', non })}` : `${pc() ? '' : btn(T('Photographier un plan'), { k: 'xl bloc', i: 'photo_camera', or: 1, fait: 'photo-prend', non })}${btn(T('Choisir une image'), { k: 'xl bloc' + (pc() ? '' : ' clair'), i: 'photo_library', fait: 'photo-choisit', non })}`}</div>${pc() || image ? '' : avis('photo_camera', T('Cadrez le plan entier, bien à plat, sans reflet.'), 'nm haut-16')}</div></div>`; },
+    <div id="suitnom" class="colonne">${image ? `<div class="apercu" id="apercu"></div>${btn(T('Utiliser cette image'), { k: 'xl bloc', i: 'check', or: 1, fait: 'photo-recue', non })}${btn(T('Une autre image'), { k: 'xl bloc clair', i: 'photo_library', fait: 'photo-choisit', non })}` : `${pc() ? '' : btn(T('Photographier un plan'), { k: 'xl bloc', i: 'photo_camera', or: 1, fait: 'photo-prend', non })}${btn(T('Choisir une image ou un PDF'), { k: 'xl bloc' + (pc() ? '' : ' clair'), i: 'photo_library', fait: 'photo-choisit', non })}`}</div>${pc() || image ? '' : avis('photo_camera', T('Cadrez le plan entier, bien à plat, sans reflet.'), 'nm haut-16')}</div></div>`; },
     apres() { const i = $('#nomp'); i.addEventListener('input', () => { nom = i.value; $$('#suitnom button').forEach((x) => { x.disabled = !nom.trim(); }); }); if (pc() || !nom) i.focus(); const z = $('#apercu'); if (z) { const u = URL.createObjectURL(image), g = new Image(); g.alt = ''; g.onerror = () => z.remove(); g.src = u; z.append(g); return () => URL.revokeObjectURL(u); } } },
 
   recu: { html: async () => {

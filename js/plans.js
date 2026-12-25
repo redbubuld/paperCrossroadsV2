@@ -48,6 +48,14 @@ export const etape = (p) => p.fini && estCale(p) ? 'navigation' : !aPhoto(p) ? '
 export function majGpxIA(p) {
   if (!p.gpxIA || p.gpxRetire) return; const l = traitSurCarte(p); if (l.length) p.gpx = summarize({ name: p.nom, segments: l, waypoints: p.gpx?.waypoints || [] });
 }
+/* ---- points posés à la main, avec ou sans tracé ---- */
+export async function ajoutePoint(p, w) { p.gpx = summarize({ name: p.nom, segments: [], waypoints: [], ...p.gpx, ...{ waypoints: [...(p.gpx?.waypoints || []), w] } }); p.edit?.pois.push({ ...w }); await garde(p); }
+/** Le même contenu sans le tracé : les points marqués restent. */
+export const sansTrace = (g) => (g?.waypoints.length ? summarize({ ...g, segments: [] }) : null);
+export async function retirePoint(p, i) {
+  const [w] = p.gpx.waypoints.splice(i, 1), meme = (q) => q.lon === w.lon && q.lat === w.lat && q.name === w.name, k = p.edit ? p.edit.pois.findIndex(meme) : -1; if (k >= 0) p.edit.pois.splice(k, 1);
+  p.gpx = p.gpx.segments.length || p.gpx.waypoints.length ? summarize(p.gpx) : null; await garde(p); return w;
+}
 /** Emprise [ouest, sud, est, nord] : photo calée et tracé réunis. */
 export function emprise(p) {
   const f = aPhoto(p) && caler(p), l = f ? imageCornersLonLat(f.matrix, p.taille.l, p.taille.h) : []; if (p.gpx) l.push([p.gpx.bbox[0], p.gpx.bbox[1]], [p.gpx.bbox[2], p.gpx.bbox[3]]);

@@ -42,7 +42,7 @@ document.addEventListener('click', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') ferme();
-  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) { const a = E[ici().split('/')[0]].actions?.['trace-annule']; if (a) { e.preventDefault(); a(); } }
+  const k = e.key.toLowerCase(); if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y') && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) { const a = E[ici().split('/')[0]].actions?.[k === 'y' || e.shiftKey ? 'trace-refait' : 'trace-annule']; if (a) { e.preventDefault(); a(); } }
 });
 let large = pc(); addEventListener('resize', () => { if (pc() !== large) { large = pc(); rendre(); } });
 for (const ev of ['online', 'offline']) addEventListener(ev, () => { const n = ici()?.split('/')[0]; if (['plans', 'reglages', 'cartes', 'cle'].includes(n) && !$('#dessus').firstChild && document.activeElement?.tagName !== 'INPUT') rendre(); });

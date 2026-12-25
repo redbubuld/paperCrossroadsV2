@@ -24,8 +24,13 @@ export async function charge() {
 }
 const rang = { pays: 0, zone: 1, plan: 2 }; export const listeZones = () => [...zones].sort((a, b) => rang[a.genre] - rang[b.genre] || b.cree - a.cree);
 export const zone = (id) => zones.find((z) => z.id === id);
+/** Au moins une carte complète est-elle gardée ici ? */
+export const zoneIci = () => zones.some((z) => z.etat === 'ok');
 export const zoneDuPlan = (p) => zone('plan-' + p.id);
 export const marge = (b, m = .12) => { const dx = Math.max((b[2] - b[0]) * m, .008), dy = Math.max((b[3] - b[1]) * m, .006); return [b[0] - dx, b[1] - dy, b[2] + dx, b[3] + dy]; };
+
+/** Toutes les tuiles gardées à un zoom donné : [z, x, y]. */
+export function tuilesGardees(z) { const s = new Map(); for (const q of zones.filter((k) => k.etat === 'ok')) for (const [y, l] of (q.forme ? bandesPays(q.forme) : bandesBoite(q.boite))(z)) for (const [a, b] of l) for (let x = a; x <= b; x++) s.set(x + '/' + y, [z, x, y]); return [...s.values()]; }
 
 /* ---- pays ---- */
 let formes; export const MAX_PAYS = 27000; /* au-delà, une zone au choix est plus raisonnable */

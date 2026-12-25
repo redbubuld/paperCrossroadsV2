@@ -3,27 +3,36 @@ import { T, distance } from '../langues.js';
 import * as P from '../plans.js';
 import { reglages, regle } from '../base.js';
 import { aller, repart, dansPile, ici } from '../chemin.js';
-import { btn, rond, tete, ic, esc, avis, enLigne, tourne, inter, $, $$, feuille, ferme, toast, occupe, dit, OSM } from '../ui.js';
+import { btn, rond, tete, ic, esc, avis, enLigne, tourne, inter, lig, $, $$, feuille, ferme, toast, occupe, dit, OSM, V, O, B } from '../ui.js';
 import { enToile, redresse, toile, libere, affine, affineToile } from '../images.js';
 import { detectCorners } from '../calc/cornerdetect.js';
 import { ImageViewport, Loupe } from '../visionneuse.js';
 import { isConvexQuad } from '../calc/homography.js';
 import { caler, precision, passages, arrondi } from '../calc/calage.js';
 import { creeCarte } from '../carte.js';
-import { pixelToLonLat } from '../calc/georef.js';
-import { currentPosition } from '../capteurs.js';
+import { pixelToLonLat, planUpBearing } from '../calc/georef.js';
+import { currentPosition, dejaPermis } from '../capteurs.js';
+import { placeParNoms, pret, MO } from '../place.js';
 import { chercheLieux } from '../services.js';
+import { chercheGardes } from '../lieux.js';
 import { litPlan, relitTrait, caleAvecLieux } from '../ia.js';
-import { affineCalage, affineTrait } from '../affinage.js';
+import { affineCalage, affineTrait, placeCalage } from '../affinage.js';
+import * as H from '../horsligne.js';
 import { suisPlan, dansPaquet, tuilesBoite, marge, enMo, MAX_ZONE } from '../horsligne.js';
 
 /** Fabrique le plan redressé à partir de la photo. */
 export async function prepare(p) { const r = await redresse(p, await P.fichier(p.id, 'photo'), { couleurs: p.couleurs }); await P.gardeFichier(p.id, 'plan', r.plan); await P.gardeFichier(p.id, 'mini', r.mini); p.taille = r.taille; P.majGpxIA(p); }
 
+/** Autour d'un calage approximatif : où chercher, à quelles échelles et sous quels angles. */
+function voisinage(p) {
+  const f = caler(p); if (!f || f.mirrored) return null; const g = pixelToLonLat(f.matrix, p.taille.l / 2, p.taille.h / 2), l = f.metersPerPixel * p.taille.l, a = ((planUpBearing(f.matrix) + 540) % 360) - 180;
+  return { lieu: g, largeurs: [l * .6, l * 1.7], angles: [-12, -8, -4, 0, 4, 8, 12].map((d) => a + d), portee: .5 };
+}
+
 /** Compare le plan à la carte et pose des repères plus justes. Renvoie de quoi annuler ; rien ne change si le plan ne ressemble pas à la carte. */
-async function affineTout(p, o) {
-  const r = await affineCalage(p, await P.fichier(p.id, 'plan'), await P.fichier(p.id, 'photo'), o), avant = { points: p.points, coins: p.coins, taille: p.taille, modele: p.modele }, vieux = r.r && [await P.fichier(p.id, 'plan'), await P.fichier(p.id, 'mini')];
-  if (r.r) { await P.gardeFichier(p.id, 'plan', r.r.plan); await P.gardeFichier(p.id, 'mini', r.r.mini); p.coins = r.coins; p.taille = r.r.taille; } p.points = r.points; p.modele = 'auto'; P.majGpxIA(p); await P.garde(p);
+async function affineTout(p, { lieu, signal, ...o } = {}) {
+  const f = [p, await P.fichier(p.id, 'plan'), await P.fichier(p.id, 'photo')], r = lieu ? await placeCalage(...f, lieu, o) : await affineCalage(...f, o).catch((e) => { const v = e.code === 'affinage' && voisinage(p); if (!v) throw e; return placeCalage(...f, v.lieu, { ...o, ...v }); }), avant = { points: p.points, coins: p.coins, taille: p.taille, modele: p.modele }, vieux = r.r && [await P.fichier(p.id, 'plan'), await P.fichier(p.id, 'mini')];
+  signal?.throwIfAborted(); if (r.r) { await P.gardeFichier(p.id, 'plan', r.r.plan); await P.gardeFichier(p.id, 'mini', r.r.mini); p.coins = r.coins; p.taille = r.r.taille; } p.points = r.points; p.modele = 'auto'; P.majGpxIA(p); await P.garde(p);
   return async () => { if (vieux) { await P.gardeFichier(p.id, 'plan', vieux[0]); await P.gardeFichier(p.id, 'mini', vieux[1]); } Object.assign(p, avant); P.majGpxIA(p); await P.garde(p); suisPlan(p); };
 }
 
@@ -35,11 +44,16 @@ export function lance(p) {
     const photo = await P.fichier(id, 'photo'), jeu = p.photo, lu = await litPlan(p.photo, photo); if (P.plan(id) !== p || p.photo !== jeu) return; /* plan supprimé ou photo changée entre-temps */
     avance(1); if (!p.coinsMain) { if (lu.coins) p.coins = await affine(photo, lu.coins).catch(() => lu.coins); if (lu.quarts != null) p.quarts = lu.quarts; } /* des coins réglés à la main ne bougent plus */ p.couleurs = true; if (lu.trait.length) p.trait = lu.trait;
     await prepare(p); await P.garde(p); avance(3);
-    const pts = await caleAvecLieux(p, lu, p.lieu).catch((e) => { console.warn('lieux', e); return []; }); if (pts.length >= 3) p.points = pts.map(({ p: a, gps }) => ({ p: a, gps })); if (pts.length >= 3) await affineTout(p, { coins: !p.coinsMain }).catch((e) => console.info('calage non affiné', e.message)); avance(4);
+    const pts = await caleAvecLieux(p, lu, p.lieu).catch((e) => { console.warn('lieux', e); return []; }); if (pts.length >= 3) p.points = pts.map(({ p: a, gps }) => ({ p: a, gps })); if (pts.length >= 3) await affineTout(p, { coins: !p.coinsMain }).catch((e) => console.info('calage non affiné', e.message)); else if (p.lieu && !P.estCale(p)) await affineTout(p, { lieu: p.lieu, coins: !p.coinsMain }).catch((e) => console.info('plan non placé', e.message)); avance(4);
     if (lu.trait.length) p.trait = await affineTrait(p, p.trait, await P.fichier(id, 'plan')).catch((e) => { console.warn('trait', e); return p.trait; });
     if (p.trait && (!p.gpx || !p.gpx.segments.length) && !p.gpxRetire) p.gpxIA = true; P.majGpxIA(p); await P.garde(p); w.etat = 'ok'; avance(5);
   })().catch((e) => { console.warn('IA', e); w.etat = 'rate'; w.erreur = e; w.sur?.(); });
 }
+
+/* où chercher le plan : un seul endroit approximatif suffit, l'échelle est trouvée toute seule. `rate` : la recherche automatique n'a rien donné */
+const feuilleSeul = (p, { rate, pese } = {}) => feuille(`<p style="margin-bottom:14px">${rate ? T('Le plan n’a pas été reconnu tout seul. Dites où il se trouve, à peu près.') : T('L’app compare votre plan à la carte et le place toute seule, sans IA. Où se trouve-t-il, à peu près ?')}</p>${rate && p.nomsLus?.length ? `<p class="gris petit" style="margin-bottom:8px">${T('Noms lus sur le plan : touchez celui qui est juste.')}</p><div class="puces" style="margin-bottom:14px">${p.nomsLus.map((n) => `<button type="button" class="puce" data-fait="seul-nom:${esc(encodeURIComponent(n))}">${esc(n)}</button>`).join('')}</div>` : ''}<div class="bloc-c">${rate ? '' : lig('auto_fix_high', V, T('Lire les noms écrits sur le plan'), pese ? T('{n} Mo à télécharger, une seule fois', { n: MO }) : T('L’app trouve l’endroit toute seule'), '', { fait: 'seul-noms' })}${p.lieu ? lig('photo_camera', V, T('Là où la photo a été prise'), '', '', { fait: 'seul-photo' }) : ''}${lig('my_location', B, T('Là où je suis'), '', '', { fait: 'seul-ici' })}${lig('search', O, T('Un lieu écrit sur le plan'), T('Un village au milieu du plan, par exemple'), '', { fait: 'seul-lieu' })}${p.points.length ? lig('map', V, T('L’endroit affiché sur la carte'), '', '', { fait: 'seul-carte' }) : ''}</div>${btn(T('Placer les repères moi-même'), { k: 'xl bloc clair', fait: 'ferme' })}`, T('Placer le plan tout seul'));
+/* le lecteur de noms est lourd : sur un forfait mobile, on demande avant de le télécharger */
+const lourd = async () => { if (await pret()) return false; const c = navigator.connection; return !!(c?.saveData || c?.type === 'cellular'); };
 
 const nonTrouve = { html: () => `${tete('', { ret: 'plans' })}<div class="vide"><h2>${T('Ce plan n’existe plus')}</h2></div>` };
 const avec = (f) => (id) => { const p = P.plan(id); return p ? f(p) : nonTrouve.html(); };
@@ -99,21 +113,44 @@ export default {
         $('#num').textContent = n + 1; $('#num').style.background = teinte(n); $('#oeil').disabled = !f; $('#oeil').classList.toggle('actif', voit); $('#lien').disabled = !f; $('#lien').classList.toggle('actif', !!f && reglages.lie); $('#suite').disabled = !f || f.mirrored;
         const z = $('#prec'); z.hidden = !pr; if (pr) z.textContent = `± ${distance(arrondi(pr.metres))}`; const mal = f?.mirrored || (pr && (pr.mauvais || pr.faux >= 0)); $('#bande').classList.toggle('mal', !!mal);
         $('#cons').textContent = !n ? T('Amenez le même endroit sous les deux viseurs : un carrefour, un pont, une église.') : n === 1 ? T('Visez un 2e endroit, le plus loin possible du premier.') : !f ? T('Les repères se touchent : écartez-les.') : f.mirrored ? T('Image inversée : deux repères ont sans doute été échangés.') : !pr ? T('Plan calé. Touchez « Affiner », ou ajoutez un 3e repère.') : pr.faux >= 0 ? T('Le repère {n} semble mal placé.', { n: pr.faux + 1 }) : pr.mauvais ? T('Précis à environ {d} seulement. Corrigez ou ajoutez un repère.', { d: distance(arrondi(pr.metres)) }) : T('Calé à environ {d}', { d: distance(arrondi(pr.metres)) });
-        const r = $('#reperes'), avant = r.scrollLeft; r.innerHTML = (f && !f.mirrored ? `<button type="button" class="puce affine" data-fait="affine">${ic('auto_fix_high', 's')}${T('Affiner')}</button>` : '') + pts.map((q, i) => `<span class="jeton ${pr?.faux === i ? 'mal' : ''}" style="--c:${teinte(i)}"><button type="button" data-fait="vise:${i}" aria-label="${T('Voir le repère {n}', { n: i + 1 })}"><i></i>${i + 1}${f?.residuals && f.rmsMeters != null ? ` · ${distance(f.residuals[i])}` : ''}</button><button type="button" data-fait="retire:${i}" aria-label="${T('Retirer le repère {n}', { n: i + 1 })}">${ic('close', 's')}</button></span>`).join('') + (n > 2 ? [['auto', T('Auto')], ['similarity', T('Similitude')], ['affine', T('Affine')]].map(([k, t]) => `<button type="button" class="puce ${(p.modele || 'auto') === k ? 'on' : ''}" aria-pressed="${(p.modele || 'auto') === k}" data-fait="modele:${k}">${t}</button>`).join('') : ''); r.scrollLeft = avant;
+        const r = $('#reperes'), avant = r.scrollLeft; r.innerHTML = (f && !f.mirrored ? `<button type="button" class="puce affine" data-fait="affine">${ic('auto_fix_high', 's')}${T('Affiner')}</button>` : `<button type="button" class="puce affine" data-fait="seul">${ic('auto_fix_high', 's')}${T('Placer tout seul')}</button>`) + pts.map((q, i) => `<span class="jeton ${pr?.faux === i ? 'mal' : ''}" style="--c:${teinte(i)}"><button type="button" data-fait="vise:${i}" aria-label="${T('Voir le repère {n}', { n: i + 1 })}"><i></i>${i + 1}${f?.residuals && f.rmsMeters != null ? ` · ${distance(f.residuals[i])}` : ''}</button><button type="button" data-fait="retire:${i}" aria-label="${T('Retirer le repère {n}', { n: i + 1 })}">${ic('close', 's')}</button></span>`).join('') + (n > 2 ? [['auto', T('Auto')], ['similarity', T('Similitude')], ['affine', T('Affine')]].map(([k, t]) => `<button type="button" class="puce ${(p.modele || 'auto') === k ? 'on' : ''}" aria-pressed="${(p.modele || 'auto') === k}" data-fait="modele:${k}">${t}</button>`).join('') : ''); r.scrollLeft = avant;
       }
       this.actions = {
         'ajoute-repere': () => { if (!C || !img) return; const c = v.center(); if (c.x < 0 || c.y < 0 || c.x > p.taille.l || c.y > p.taille.h) return toast(T('Le viseur de la photo est en dehors du plan')); const g = C.m.getCenter(), n = pts.length; if (n && Math.hypot(...ici_(pts[n - 1]).map((a, i) => a - [c.x, c.y][i])) < 3) return toast(T('Déplacez d’abord la photo et la carte vers un autre endroit')); pts.push({ p: ps.versPhoto([c.x, c.y]), gps: { lon: g.lng, lat: g.lat } }); maj(); garde(); const r = $('#reperes'); r.scrollLeft = 0; },
         vise: (i) => { const q = pts[i]; if (!q) return; const [a, b] = ici_(q); v.centerOn(a, b, Math.max(v.scale, v.fitScale() * 3)); clearTimeout(suivi); C?.m.easeTo({ center: [q.gps.lon, q.gps.lat], zoom: Math.max(C.m.getZoom(), 15) }); }, retire: (i) => retire(+i), modele: (k) => { p.modele = k; maj(); garde(); },
         affine: async () => {
-          if (!enLigne() && !dansPaquet(p)) return toast(T('Affiner a besoin de la carte : connectez-vous au réseau.')); const av = precision(p);
+          if (!enLigne() && !H.zoneIci()) return toast(T('Affiner a besoin de la carte : connectez-vous au réseau.')); const av = precision(p);
           try { const annule = await occupe(T('Comparaison avec la carte…'), () => affineTout(p)); if (mort) return; suisPlan(p); rend(); const ap = precision(p); toast(ap ? T('Calage affiné : environ {d}', { d: distance(arrondi(ap.metres)) }) : T('Calage affiné'), [T('Annuler'), async () => { await annule(); if (ici() === 'calage/' + id) rend(); }]); }
           catch (e) { console.info('affinage', e); toast(e.code === 'affinage' ? T('Le plan ne ressemble pas assez à la carte ici. Placez les repères plus précisément.') : dit(e)); if (av) maj(); } },
+        seul: () => { if (!enLigne() && !H.zoneIci()) return toast(T('Il faut la carte pour comparer : connectez-vous au réseau.')); lourd().then((pese) => feuilleSeul(p, { pese })); },
+        'seul-noms': () => { ferme(); return auto({ noms: true }); }, 'seul-nom': (n) => feuilleLieu(seul, decodeURIComponent(n)),
+        'seul-photo': () => { ferme(); return seul(p.lieu); }, 'seul-carte': () => { ferme(); const c = C?.m.getCenter(); return c && seul({ lon: c.lng, lat: c.lat }); }, 'seul-lieu': () => feuilleLieu(seul),
+        'seul-ici': async () => { ferme(); const c = await occupe(T('Recherche du GPS…'), () => currentPosition()); if (mort) return; return c ? seul({ lon: c.longitude, lat: c.latitude }) : toast(T('Position pas encore connue')); },
         lie: () => { regle({ lie: !reglages.lie }); maj(); if (reglages.lie) accompagne(); },
         superpose: () => { voit = !voit; maj(); }, cale: () => aller('verif/' + id),
         ici: async () => { const b = $('#bici'); b.classList.add('actif'); const c = await currentPosition(); b.classList.remove('actif'); if (!C || mort) return; if (!c) return toast(T('Position pas encore connue')); C.position(c); C.m.jumpTo({ center: [c.longitude, c.latitude], zoom: Math.max(C.m.getZoom(), 14) }); },
-        lieu: () => { if (!enLigne()) return toast(T('La recherche a besoin du réseau')); feuilleLieu((o) => { if (C) vaLieu(C, o); }); } };
-      maj(); const blob = await P.fichier(id, 'plan'); if (mort || !blob) return; url = URL.createObjectURL(blob); enToile(blob).then((c) => { if (mort) return libere(c); img = c; v.setImage(c); });
-      const b = P.emprise(p); creeCarte($('#zm'), { b, options: { dragRotate: false, touchPitch: false, ...(b ? {} : p.lieu ? { center: [p.lieu.lon, p.lieu.lat], zoom: 13 } : {}) } }).then((c) => { if (mort || !c) return c?.detruit(); C = c; c.m.touchZoomRotate.disableRotation(); c.opacite = 60; if (p.gpx) c.trace(p.gpx.segments); maj(); if (!b && !p.lieu) this.actions.ici(); }).catch((e) => { console.warn(e); toast(T('La carte ne s’affiche pas sur cet appareil.')); });
+        lieu: () => { if (!enLigne() && !H.zoneIci()) return toast(T('La recherche a besoin du réseau')); feuilleLieu((o) => { if (C) vaLieu(C, o); }); } };
+      const place = async () => { suisPlan(p); const ap = precision(p); await aller('verif/' + id); toast(ap ? T('Plan placé tout seul, à environ {d}', { d: distance(arrondi(ap.metres)) }) : T('Plan placé tout seul')); };
+      async function seul(lieu) {
+        try { await occupe(T('Recherche du plan sur la carte…'), (avance, signal) => affineTout(p, { lieu, avance, signal }), { stop: T('Arrêter') }); if (!mort) await place(); }
+        catch (e) { console.info('placement', e); if (mort || e.code === 'annule') return; if (C) C.m.jumpTo({ center: [lieu.lon, lieu.lat], zoom: Math.max(12, C.m.getZoom()) }); toast(e.code === 'affinage' ? T('Endroit non reconnu. Essayez avec un lieu au milieu du plan, ou placez deux repères.') : dit(e)); }
+      }
+      /** Sans rien demander : l'endroit de la photo, puis les noms écrits sur le plan, puis ma position si elle est déjà permise. */
+      async function auto({ noms = false } = {}) {
+        const sur = T('Recherche du plan sur la carte…'), textes = { outil: T('Préparation du lecteur de noms, une seule fois…'), lecture: T('Lecture des noms du plan…'), region: T('Recherche de ces noms dans le monde…'), carte: sur }; let droit = p.quarts, dernier = null;
+        try {
+          const ok = await occupe(sur, async (avance, signal) => {
+            const essaie = (lieu, o = {}) => affineTout(p, { lieu, signal, avance: (v) => avance(v, sur), ...o }), tente = async (l) => { try { await essaie(l); return true; } catch (e) { if (e.code !== 'affinage') throw e; dernier = l; return false; } };
+            if (p.lieu && !noms && await tente(p.lieu)) return true;
+            const permis = await dejaPermis(), moi = permis ? currentPosition({ timeout: 6000 }) : Promise.resolve(null); let r = null;
+            if (enLigne() || await pret()) try { const c = await moi; r = await placeParNoms(p, await P.fichier(id, 'photo'), { essaie, signal, enLigne: enLigne(), pres: p.lieu || (c && { lon: c.longitude, lat: c.latitude }), dis: (e, v) => avance(v, textes[e]), tourne: async (q) => { p.quarts = ((p.quarts || 0) + q) % 4; await prepare(p); await P.garde(p); } }); p.nomsLus = r.noms.slice(0, 6).map((n) => n.q); await P.garde(p); if (r.place) return true; } catch (e) { signal.throwIfAborted(); console.warn('lecture des noms', e); }
+            const c = await moi; return c && !noms ? tente({ lon: c.longitude, lat: c.latitude }) : false;
+          }, { stop: T('Placer les repères moi-même') });
+          if (mort) return; if (ok) return await place(); if (p.quarts !== droit) rend(); feuilleSeul(p, { rate: true });
+        } catch (e) { if (mort) return; if (p.quarts !== droit) rend(); if (e.code === 'annule') return; console.warn(e); toast(dit(e)); }
+      }
+      maj(); if (!pts.length && !p.seulVu && (enLigne() || H.zoneIci())) { p.seulVu = true; lourd().then((l) => { if (mort) return; if (l && !p.lieu) feuilleSeul(p, { pese: true }); else auto(); }); } const blob = await P.fichier(id, 'plan'); if (mort || !blob) return; url = URL.createObjectURL(blob); enToile(blob).then((c) => { if (mort) return libere(c); img = c; v.setImage(c); });
+      const b = P.emprise(p); creeCarte($('#zm'), { b, options: { dragRotate: false, touchPitch: false, ...(b ? {} : p.lieu ? { center: [p.lieu.lon, p.lieu.lat], zoom: 13 } : {}) } }).then((c) => { if (mort || !c) return c?.detruit(); C = c; c.m.touchZoomRotate.disableRotation(); c.opacite = 60; if (p.gpx) c.trace(p.gpx.segments); maj(); if (!b && !p.lieu) dejaPermis().then((ok) => ok && currentPosition()).then((k) => { if (k && !mort && !P.emprise(p)) { c.position(k); c.m.jumpTo({ center: [k.longitude, k.latitude], zoom: 13 }); } }); }).catch((e) => { console.warn(e); toast(T('La carte ne s’affiche pas sur cet appareil.')); });
       return () => { mort = true; clearTimeout(suivi); v.destroy(); C?.detruit(); if (url) URL.revokeObjectURL(url); libere(img); }; } },
 
   verif: { onglet: 'plans', large: 1, html: avec((p) => { const pr = precision(p), l = (i, a, b, dr) => `<div class="lig serre"><span class="vert">${ic(i, 'f')}</span><span class="t"><b>${a}</b><small>${b}</small></span>${dr}</div>`, tr = p.gpx?.segments.length, deja = dansPaquet(p), b = P.emprise(p), n = b && tuilesBoite(marge(b));
@@ -127,7 +164,7 @@ export default {
     apres(id, rend) { const p = P.plan(id); if (!p) return; if (!P.estCale(p)) { aller('calage/' + id, { remplace: true }); return; } let C, mort = false;
       creeCarte($('#zv'), { b: P.emprise(p) }).then(async (c) => { if (mort || !c) return c?.detruit(); C = c; carteVisible = c; await c.plan(p, { reglable: true }); }).catch(() => toast(T('La carte ne s’affiche pas sur cet appareil.')));
       this.actions = {
-        'gpx-retire': async () => { const g = p.gpx, ia = p.gpxIA, e = p.edit; Object.assign(p, { gpx: null, edit: null, gpxRetire: true, gpxIA: ia }); await P.garde(p); rend(); toast(T('Tracé retiré'), [T('Annuler'), async () => { Object.assign(p, { gpx: g, edit: e, gpxRetire: false }); await P.garde(p); if (ici() === 'verif/' + id) rend(); }]); },
+        'gpx-retire': async () => { const g = p.gpx, ia = p.gpxIA, e = p.edit; Object.assign(p, { gpx: P.sansTrace(g), edit: null, gpxRetire: true, gpxIA: ia }); await P.garde(p); rend(); toast(T('Tracé retiré'), [T('Annuler'), async () => { Object.assign(p, { gpx: g, edit: e, gpxRetire: false }); await P.garde(p); if (ici() === 'verif/' + id) rend(); }]); },
         'gpx-remet': async () => { Object.assign(p, { gpxIA: true, gpxRetire: false, edit: null }); P.majGpxIA(p); await P.garde(p); rend(); },
         'trait-relit': async () => { try { const t = await occupe(T('L’IA relit le trait…'), async () => relitTrait(p, await P.fichier(id, 'plan'))); if (!t.length) return toast(T('Le trait n’a pas été trouvé. Rien n’a changé.')); p.trait = await affineTrait(p, t, await P.fichier(id, 'plan')).catch(() => t); P.majGpxIA(p); await P.garde(p); rend(); toast(T('Tracé relu')); } catch (e) { console.warn(e); toast(dit(e)); } },
         enregistre: async () => { p.fini = true; await P.garde(p); suisPlan(p); await repart('suivre/' + id); toast(T('Plan enregistré')); } };
@@ -145,11 +182,17 @@ export const actionsCalques = {
 
 /* ---- recherche d'un lieu, sans envoi à chaque lettre ---- */
 export const vaLieu = (C, o) => (o.boite ? C.m.fitBounds([[o.boite[0], o.boite[3]], [o.boite[2], o.boite[1]]], { maxZoom: 15, padding: 20, duration: 600 }) : C.m.flyTo({ center: [o.lon, o.lat], zoom: 14, duration: 600 }));
-export function feuilleLieu(sur) {
+export function feuilleLieu(sur, q = '') {
   feuille(`<form id="flieu"><div class="champ">${ic('search')}<input id="qlieu" type="search" enterkeyhint="search" autocomplete="off" autofocus placeholder="${T('Un lieu dans le monde')}" aria-label="${T('Chercher un lieu')}"></div><div style="margin:12px 0">${btn(T('Chercher'), { k: 'bloc', id: 'blieu' })}</div></form><div id="rlieu" aria-live="polite"></div>`, T('Chercher un lieu'));
-  $('#blieu').onclick = () => $('#flieu').requestSubmit(); $('#flieu').onsubmit = (e) => { e.preventDefault(); resultats($('#qlieu').value, $('#rlieu'), (o) => { ferme(); sur(o); }); };
+  $('#blieu').onclick = () => $('#flieu').requestSubmit(); $('#flieu').onsubmit = (e) => { e.preventDefault(); resultats($('#qlieu').value, $('#rlieu'), (o) => { ferme(); sur(o); }); }; if (q) { $('#qlieu').value = q; $('#flieu').requestSubmit(); }
+}
+/** Avec du réseau : le monde entier. Sans réseau : les villages et sommets des cartes gardées. */
+async function cherche(q, pres) {
+  if (enLigne()) try { return await chercheLieux(q, { pres }); } catch (e) { if (!H.zoneIci() || !['reseau', 'refus', 'quota'].includes(e.code)) throw e; }
+  if (!H.zoneIci()) throw Object.assign(new Error('reseau'), { code: 'reseau' });
+  return (await chercheGardes(q, pres)).map((o) => ({ ...o, detail: o.d != null ? T('À {d}, dans vos cartes gardées', { d: distance(o.d) }) : T('Dans vos cartes gardées') }));
 }
 export async function resultats(q, z, sur, pres) {
-  if (!q.trim()) return; z.innerHTML = `<p class="gris attente">${tourne}${T('Recherche…')}</p>`; let l; try { l = await chercheLieux(q.trim(), { pres }); } catch (e) { z.innerHTML = `<p class="gris">${dit(e)}</p>`; return; }
+  if (!q.trim()) return; z.innerHTML = `<p class="gris attente">${tourne}${T('Recherche…')}</p>`; let l; try { l = await cherche(q.trim(), pres); } catch (e) { z.innerHTML = `<p class="gris">${dit(e)}</p>`; return; }
   z.innerHTML = l.length ? `<div class="bloc-c">${l.map((o, i) => `<button type="button" class="lig" data-r="${i}"><span class="t"><b>${esc(o.nom)}</b><small>${esc(o.detail)}</small></span>${ic('chevron_right')}</button>`).join('')}</div>` : `<p class="gris">${T('Aucun lieu trouvé.')}</p>`; $$('[data-r]', z).forEach((b) => { b.onclick = () => sur(l[b.dataset.r]); });
 }

@@ -21,11 +21,16 @@ Pour un essai sur un ordinateur : `python -m http.server` dans ce dossier, puis 
 Changer `VERSION` au début de `sw.js`. Les appareils proposent alors « Actualiser ». Tout nouveau fichier s'ajoute à la liste de `sw.js`.
 
 ## Tests
-`npm test` (Node 22) vérifie les calculs : coins, redressement, calage, GPX, tracé modifiable, calage affiné, trait, suivi.
+`npm test` (Node 22) vérifie les calculs : coins, redressement, calage, GPX, tracé modifiable, calage affiné, trait, suivi, soleil, coordonnées, rythme.
 
 ## Plan d'exemple
 `exemple.zip` est ouvert par « Essayer avec un exemple ». Il n'est téléchargé qu'à ce moment-là.
 
 ## Merci à
 Carte : © les contributeurs d'OpenStreetMap, VersaTiles. Contours des pays : Natural Earth. Lieux : Photon. Chemins : BRouter. Relief : Mapzen sur AWS.
-Bibliothèques : MapLibre GL JS (BSD), fflate (MIT), brotli.js (MIT), heic-to (LGPL). Polices : Plus Jakarta Sans (OFL), Material Symbols (Apache 2.0).
+Bibliothèques : MapLibre GL JS (BSD), fflate (MIT), brotli.js (MIT), heic-to (LGPL), PDF.js de Mozilla (Apache 2.0), chargé seulement pour ouvrir un PDF. Polices : Plus Jakarta Sans (OFL), Material Symbols (Apache 2.0).
+
+## Lecture des noms (dossier lib/ocr)
+- `det.onnx` et `rec.onnx` : modèles PP-OCRv6 « small » de PaddleOCR (licence Apache 2.0, https://github.com/PaddlePaddle/PaddleOCR), modifiés ici : poids réduits à 8 bits et alphabet limité aux lettres latines et grecques.
+- `ort.js` et `ort.wasm` : ONNX Runtime Web 1.31.1, Microsoft (licence MIT, https://github.com/microsoft/onnxruntime).
+- Ces fichiers ne sont pas chargés au démarrage. Ils sont gardés sur l'appareil à la première lecture.

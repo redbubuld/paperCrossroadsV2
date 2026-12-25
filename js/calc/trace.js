@@ -62,13 +62,15 @@ export function retire(t, i) {
 }
 
 /** Distance (m) depuis le départ jusqu'au point du tracé le plus proche. */
-export function avancement(gpx, lon, lat) {
+export const avancement = (gpx, lon, lat) => plusPres(gpx, lon, lat).le;
+/** Point du tracé le plus proche : { d : écart, le : distance depuis le départ }. */
+export function plusPres(gpx, lon, lat) {
   const kx = Math.cos(lat * Math.PI / 180) * 111320, ky = 110540; let s = 0, m = { d: Infinity, le: 0 };
   for (const l of gpx.segments) for (let i = 1; i < l.length; i++) {
     const a = l[i - 1], b = l[i], ax = (a[0] - lon) * kx, ay = (a[1] - lat) * ky, dx = (b[0] - a[0]) * kx, dy = (b[1] - a[1]) * ky, n = dx * dx + dy * dy, u = n ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / n)) : 0, d = Math.hypot(ax + u * dx, ay + u * dy), g = haversine(a, b);
     if (d < m.d) m = { d, le: s + u * g }; s += g;
   }
-  return m.le;
+  return m;
 }
 
 /**
@@ -87,7 +89,25 @@ export function progression(gpx, lon, lat, avant = 0, precision = 10) {
 }
 
 /** Montée restante (m) après une distance du profil, sans compter le bruit de moins de 2 m. */
-export function montee(pr, depuis = 0) { let m = 0, bas = null; for (const [d, a] of pr || []) { if (d < depuis) continue; if (bas == null) bas = a; else if (Math.abs(a - bas) >= 2) { if (a > bas) m += a - bas; bas = a; } } return m; }
+export function montee(pr, depuis = 0, jusqua = Infinity) { let m = 0, bas = null; for (const [d, a] of pr || []) { if (d < depuis) continue; if (d > jusqua) break; if (bas == null) bas = a; else if (Math.abs(a - bas) >= 2) { if (a > bas) m += a - bas; bas = a; } } return m; }
+
+/** Point du tracé à une distance du départ : [lon, lat, altitude|null]. */
+export function pointA(gpx, m) {
+  let s = 0, z = null; for (const l of gpx.segments) for (let i = 0; i < l.length; i++) { if (i) { const d = haversine(l[i - 1], l[i]); if (s + d >= m) { const u = d ? (m - s) / d : 0, a = l[i - 1], b = l[i]; return [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1]), a[2] != null && b[2] != null ? a[2] + u * (b[2] - a[2]) : null]; } s += d; } z = l[i]; } return z;
+}
+/** Bornes tous les `pas` mètres : { lon, lat, n }. Le départ n'en a pas. */
+export function bornes(gpx, pas = 1000) {
+  const o = []; let s = 0, n = 1; for (const l of gpx.segments) for (let i = 1; i < l.length; i++) { const a = l[i - 1], b = l[i], d = haversine(a, b); while (d && s + d >= n * pas) { const u = (n * pas - s) / d; o.push({ lon: a[0] + u * (b[0] - a[0]), lat: a[1] + u * (b[1] - a[1]), n: n++ }); } s += d; } return o;
+}
+/** Altitude et pente (%) à une distance du profil, la pente étant prise sur une centaine de mètres. */
+export function altitudeA(pr, m, large = 60) {
+  const a = (d) => { let i = pr.findIndex((q) => q[0] >= d); if (i < 0) return pr.at(-1)[1]; if (!i) return pr[0][1]; const [x, u] = pr[i - 1], [y, v] = pr[i]; return y > x ? u + (v - u) * (d - x) / (y - x) : v; }, g = Math.max(pr[0][0], m - large), h = Math.min(pr.at(-1)[0], m + large);
+  return { alt: a(m), pente: h > g ? 100 * (a(h) - a(g)) / (h - g) : 0 };
+}
+
+/* ---- gestes de l'éditeur ---- */
+/** Revient au départ par le même chemin. */
+export function allerRetour(t) { const n = t.points.length; if (n < 2) return false; t.troncons.push(...copie(t.troncons).reverse().map((x) => ({ ...x, pts: x.pts.reverse() }))); t.points.push(...t.points.slice(0, n - 1).reverse().map((p) => [...p])); return true; }
 
 /** Retourne un tracé : dernier point d'abord. */
 export const inverseGpx = (g) => summarize({ ...g, segments: g.segments.map((l) => [...l].reverse()).reverse() });
