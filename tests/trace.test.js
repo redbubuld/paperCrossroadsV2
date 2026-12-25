@@ -1,0 +1,12 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseGpx } from '../js/calc/gpx.js';
+import { depuisGpx, versGpx, plusProche, insere, retire, droit, vide, avancement, profil } from '../js/calc/trace.js';
+const g = parseGpx(readFileSync(new URL('./fixtures/boucle-vercors.gpx', import.meta.url), 'utf8'));
+const coherent = (t) => { assert.equal(t.troncons.length, Math.max(0, t.points.length - 1)); t.troncons.forEach((x, i) => { assert.deepEqual(x.pts[0].slice(0, 2), t.points[i]); assert.deepEqual(x.pts.at(-1).slice(0, 2), t.points[i + 1]); }); };
+test('GPX → modifiable → GPX : même tracé', () => { const t = depuisGpx(g, 20); coherent(t); assert.ok(t.points.length <= 20); const r = versGpx(t, g.name); assert.ok(Math.abs(r.distance - g.distance) < 1); assert.equal(r.waypoints.length, g.waypoints.length); });
+test('ajouter un point sur la ligne ne change pas la longueur', () => { const t = depuisGpx(g, 20), x = t.troncons[2].pts, m = x[x.length >> 1], n = plusProche(t, m[0] + 1e-5, m[1]); assert.ok(n.d < 5); insere(t, n); coherent(t); assert.ok(Math.abs(versGpx(t).distance - g.distance) < 1); });
+test('retirer le premier, le dernier et un point du milieu', () => { const t = depuisGpx(g, 20), n = t.points.length; retire(t, 0); coherent(t); retire(t, t.points.length - 1); coherent(t); const k = retire(t, 3); assert.equal(k, 2); coherent(t); assert.equal(t.points.length, n - 3); });
+test('un seul point : pas de tronçon, retrait sans erreur', () => { const t = vide(); t.points.push([4, 50]); assert.equal(retire(t, 0), -1); coherent(t); t.points.push([4, 50], [4.01, 50]); t.troncons.push(droit([4, 50], [4.01, 50])); coherent(t); assert.ok(Math.abs(versGpx(t).distance - 715) < 5); });
+test('avancement et profil', () => { const p = g.segments[0].at(-1); assert.ok(avancement(g, g.segments[0][0][0], g.segments[0][0][1]) <= g.distance); assert.ok(profil(g).at(-1)[0] <= g.distance + 1); assert.equal(profil(versGpx({ ...vide(), points: [[4, 50], [4.1, 50]], troncons: [droit([4, 50], [4.1, 50])] })), null); assert.ok(p); });
