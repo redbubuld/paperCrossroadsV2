@@ -4,7 +4,7 @@ import * as P from '../plans.js';
 import { reglages, regle, note } from '../base.js';
 import { aller, repart, dansPile, ici } from '../chemin.js';
 import { ios, android, btn, rond, tete, ic, esc, avis, enLigne, tourne, inter, lig, $, $$, feuille, ferme, toast, occupe, dit, OSM, V, O, B } from '../ui.js';
-import { enToile, redresse, toile, libere, affine, affineToile } from '../images.js';
+import { enToile, redresse, toile, libere, mesureBords, affineToile } from '../images.js';
 import { detectCorners } from '../calc/cornerdetect.js';
 import { ImageViewport, Loupe } from '../visionneuse.js';
 import { isConvexQuad } from '../calc/homography.js';
@@ -37,14 +37,14 @@ async function affineTout(p, { lieu, signal, ...o } = {}) {
 }
 
 /* ---- correction de la photo par l'IA : le travail continue même si on quitte l'écran ---- */
-const travaux = new Map();
+const travaux = new Map(); export const enTravail = () => [...travaux.values()].some((w) => w.etat === 'encours');
 /** `refait` : demandé depuis le menu, le cadrage est donc repris même s'il avait été réglé à la main ; on peut annuler. */
 export function lance(p, { refait = false } = {}) {
   if (travaux.get(p.id)?.etat === 'encours') return; const w = { etat: 'encours', pas: 0, sur: null, refait }; travaux.set(p.id, w); const avance = (n) => { w.pas = n; w.sur?.(); }, id = p.id;
   (async () => {
     const photo = await P.fichier(id, 'photo'), jeu = p.photo, lu = await litPlan(p.photo, photo); if (P.plan(id) !== p || p.photo !== jeu) return; /* plan supprimé ou photo changée entre-temps */
-    avance(1); const avant = refait && p.taille ? { coins: p.coins, blancs: p.blancs, couleurs: p.couleurs, coinsMain: p.coinsMain, taille: p.taille } : null, vieux = avant && [await P.fichier(id, 'plan'), await P.fichier(id, 'mini')];
-    if (lu.coins && (refait || !p.coinsMain)) { p.coins = await affine(photo, lu.coins).catch(() => lu.coins); p.coinsMain = false; p.coinsTrouves = true; } p.blancs = lu.blancs; p.couleurs = true; avance(2);
+    avance(1); const avant = refait && p.taille ? { coins: p.coins, courbe: p.courbe, blancs: p.blancs, couleurs: p.couleurs, coinsMain: p.coinsMain, taille: p.taille } : null, vieux = avant && [await P.fichier(id, 'plan'), await P.fichier(id, 'mini')];
+    if (lu.coins && (refait || !p.coinsMain)) { const m = await mesureBords(jeu, photo, lu.coins, lu.courbe).catch((e) => { console.warn('bords', e); return { coins: lu.coins, courbe: null }; }); p.coins = m.coins; p.courbe = m.courbe; p.coinsMain = false; p.coinsTrouves = true; } p.blancs = lu.blancs; p.couleurs = true; avance(2);
     await prepare(p); await P.garde(p); if (avant) w.annule = async () => { await P.gardeFichier(id, 'plan', vieux[0]); await P.gardeFichier(id, 'mini', vieux[1]); Object.assign(p, avant); await P.garde(p); };
     w.sans = !lu.coins && !p.coinsMain && !p.coinsTrouves; w.etat = 'ok'; avance(3);
   })().catch((e) => { console.warn('IA', e); w.etat = 'rate'; w.erreur = e; w.sur?.(); });
@@ -68,7 +68,7 @@ const detourneP = ({ x, y }, { l, h }, q) => [{ x, y }, { x: y, y: h - x }, { x:
 const TEINTES = ['#1a73e8', '#c2570a', '#17713a', '#8430ce', '#c5221f', '#007b83'], teinte = (i) => TEINTES[i % TEINTES.length];
 function dessineRepere(g, x, y, i, actif) { g.save(); g.translate(x, y); if (actif) g.scale(1.2, 1.2); g.fillStyle = teinte(i); g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(-4, -8, -12, -14, -12, -24); g.arc(0, -24, 12, Math.PI, 0); g.bezierCurveTo(12, -14, 4, -8, 0, 0); g.fill(); g.stroke(); g.fillStyle = '#fff'; g.font = '800 12px "Plus Jakarta Sans",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(i + 1, 0, -24); g.restore(); }
 
-const etapes = () => [['auto_awesome', T('Photo lue par l’IA')], ['crop_free', T('Cadrage et perspective corrigés')], ['contrast', T('Couleurs et ombres corrigées')]];
+const etapes = () => [['auto_awesome', T('Photo lue par l’IA')], ['crop_free', T('Cadrage, perspective et gondolement corrigés')], ['contrast', T('Couleurs et ombres corrigées')]];
 
 const etapesHtml = (pas) => etapes().map(([i, x], k) => `<div class="lig etape ${k <= pas ? '' : 'apres'}">${k < pas ? ic('check_circle', 'f') : k === pas ? tourne : ic(i)}<span class="t"><b>${x}</b></span></div>`).join('');
 
@@ -91,7 +91,7 @@ export default {
       const pose = (c) => { coins = c; retient(); v.requestRender(); $('#suite').disabled = !isConvexQuad(coins); };
       this.actions = { 'coins-tout': () => pose([{ x: 0, y: 0 }, { x: S.l, y: 0 }, { x: S.l, y: S.h }, { x: 0, y: S.h }]), 'coins-cherche': () => { if (!src) return; const c = detectCorners(src); if (c) pose(affineToile(src, c)); else toast(T('Coins non trouvés : placez-les à la main.')); }, pivote: () => { if (!src) return; q = (q + 1) % 4; retient(); montre(); }, 'coins-suite': async () => {
         if (!isConvexQuad(coins)) return; const change = !p.taille || q !== p.quarts || coins.some((c, i) => Math.hypot(c.x - p.coins[i].x, c.y - p.coins[i].y) > .5);
-        try { if (change) { Object.assign(p, { coins, quarts: q, coinsMain: true }); await occupe(T('Redressement du plan…'), () => prepare(p)); await P.garde(p); suisPlan(p); } note('coins', null); await aller(`${dansPile('calage/' + id) || !P.estCale(p) ? 'calage' : 'verif'}/${id}`); } catch (e) { console.warn(e); toast(dit(e)); } } };
+        try { if (change) { if (coins.some((c, i) => Math.hypot(c.x - p.coins[i].x, c.y - p.coins[i].y) > Math.max(S.l, S.h) * .04)) p.courbe = null; /* autre cadrage : le gondolement mesuré ne vaut plus */ Object.assign(p, { coins, quarts: q, coinsMain: true }); await occupe(T('Redressement du plan…'), () => prepare(p)); await P.garde(p); suisPlan(p); } note('coins', null); await aller(`${dansPile('calage/' + id) || !P.estCale(p) ? 'calage' : 'verif'}/${id}`); } catch (e) { console.warn(e); toast(dit(e)); } } };
       return () => { mort = true; v.destroy(); l.destroy(); libere(src); libere(vue); }; } },
 
   /* Deux vues, chacune avec un viseur au centre, comme dans PaperNav : on amène le même endroit sous les deux viseurs, puis on ajoute le repère. */
@@ -153,10 +153,10 @@ export default {
         try {
           const ok = await occupe(sur, async (avance, signal) => {
             const essaie = (lieu, o = {}) => affineTout(p, { lieu, signal, avance: (v) => avance(v, sur), ...o }), tente = async (l) => { try { await essaie(l); return true; } catch (e) { if (e.code !== 'affinage') throw e; dernier = l; return false; } };
-            const surs = [p.zone, p.lieu].filter(Boolean), lisible = enLigne() || await pret(), droit = p.coinsMain || !lisible; /* un plan pas encore vérifié à l'œil est peut-être de travers : ses textes le diront d'abord */
+            const surs = (p.zone?.auto ? [p.lieu, p.zone] : [p.zone, p.lieu]).filter(Boolean), lisible = enLigne() || await pret(), droit = p.coinsMain || !lisible; /* un plan pas encore vérifié à l'œil est peut-être de travers : ses textes le diront d'abord */
             if (droit && !noms) for (const l of surs) if (await tente(l)) return true;
             const moi = await dejaPermis() ? currentPosition({ timeout: 6000 }).then((c) => c && { lon: c.longitude, lat: c.latitude }) : Promise.resolve(null); let r = null;
-            if (lisible) try { r = await placeParNoms(p, await P.fichier(id, 'photo'), { essaie, signal, enLigne: enLigne(), dabord: noms ? [] : surs, essaye: droit, zone: p.zone, proches: [...surs, await moi, dernierLieu(id)].filter(Boolean), dis: (e, v) => avance(v, textes[e]), tourne: async (q) => { p.quarts = ((p.quarts || 0) + q) % 4; await prepare(p); await P.garde(p); } }); p.nomsLus = r.noms.slice(0, 6).map((n) => n.q); await P.garde(p); if (r.place) return true; } catch (e) { signal.throwIfAborted(); console.warn('lecture des noms', e); }
+            if (lisible) try { r = await placeParNoms(p, await P.fichier(id, 'photo'), { essaie, signal, enLigne: enLigne(), dabord: noms ? [] : surs, essaye: droit, zone: p.zone?.auto ? null : p.zone, proches: [...surs, await moi, dernierLieu(id)].filter(Boolean), dis: (e, v) => avance(v, textes[e]), tourne: async (q) => { p.quarts = ((p.quarts || 0) + q) % 4; await prepare(p); await P.garde(p); } }); p.nomsLus = r.noms.slice(0, 6).map((n) => n.q); await P.garde(p); if (r.place) return true; } catch (e) { signal.throwIfAborted(); console.warn('lecture des noms', e); }
             const c = await moi; return c && !noms ? tente(c) : false;
           }, { stop: T('Placer les repères moi-même') });
           if (parti()) return; if (ok) return await place(); if (p.quarts !== droit) await rend(); feuilleSeul(p, { rate: true });
@@ -165,7 +165,7 @@ export default {
       }
       maj(); const coupe = note('auto') === id; if (coupe) note('auto', null);
       if (!pts.length && coupe) { p.seulVu = true; feuilleSeul(p, { coupe }); } else if (!pts.length && !p.seulVu && (enLigne() || H.zoneIci())) { p.seulVu = true; P.garde(p); const f = lourd().then((l) => { if (mort) return; if (l && !p.lieu && !p.zone) feuilleSeul(p, { pese: true }); else return auto(); }); if (ios || android) { await f; if (parti()) return void v.destroy(); } /* téléphone : la photo et la carte ne s'ouvrent qu'après, pour garder de la mémoire */ } const blob = await P.fichier(id, 'plan'); if (mort || !blob) return; url = URL.createObjectURL(blob); enToile(blob).then((c) => { if (mort) return libere(c); img = c; v.setImage(c); });
-      const b = P.emprise(p); creeCarte($('#zm'), { b, options: { dragRotate: false, touchPitch: false, ...(b ? {} : p.zone || p.lieu ? { center: [(p.zone || p.lieu).lon, (p.zone || p.lieu).lat], zoom: 13 } : {}) } }).then((c) => { if (mort || !c) return c?.detruit(); C = c; c.m.touchZoomRotate.disableRotation(); c.opacite = 60; if (p.gpx) c.trace(p.gpx.segments); maj(); if (!b && !p.lieu && !p.zone) dejaPermis().then((ok) => ok && currentPosition()).then((k) => { if (k && !mort && !P.emprise(p)) { c.position(k); c.m.jumpTo({ center: [k.longitude, k.latitude], zoom: 13 }); } }); }).catch((e) => { console.warn(e); toast(T('La carte ne s’affiche pas sur cet appareil.')); });
+      const b = P.emprise(p); creeCarte($('#zm'), { b, options: { dragRotate: false, touchPitch: false, ...(b ? {} : p.zone || p.lieu ? { center: [(p.lieu || p.zone).lon, (p.lieu || p.zone).lat], zoom: 13 } : {}) } }).then((c) => { if (mort || !c) return c?.detruit(); C = c; c.m.touchZoomRotate.disableRotation(); c.opacite = 60; if (p.gpx) c.trace(p.gpx.segments); maj(); if (!b && !p.lieu && !p.zone) dejaPermis().then((ok) => ok && currentPosition()).then((k) => { if (k && !mort && !P.emprise(p)) { c.position(k); c.m.jumpTo({ center: [k.longitude, k.latitude], zoom: 13 }); } }); }).catch((e) => { console.warn(e); toast(T('La carte ne s’affiche pas sur cet appareil.')); });
       return () => { mort = true; clearTimeout(suivi); v.destroy(); C?.detruit(); if (url) URL.revokeObjectURL(url); libere(img); }; } },
 
   verif: { onglet: 'plans', large: 1, html: avec((p) => { const pr = precision(p), l = (i, a, b, dr) => `<div class="lig serre"><span class="vert">${ic(i, 'f')}</span><span class="t"><b>${a}</b><small>${b}</small></span>${dr}</div>`, tr = p.gpx?.segments.length, deja = dansPaquet(p), b = P.emprise(p), n = b && tuilesBoite(marge(b));
@@ -196,7 +196,7 @@ export const actionsCalques = {
 export const vaLieu = (C, o) => (o.boite ? C.m.fitBounds([[o.boite[0], o.boite[3]], [o.boite[2], o.boite[1]]], { maxZoom: 15, padding: 20, duration: 600 }) : C.m.flyTo({ center: [o.lon, o.lat], zoom: 14, duration: 600 }));
 export function feuilleLieu(sur, q = '') {
   feuille(`<form id="flieu"><div class="champ">${ic('search')}<input id="qlieu" type="search" enterkeyhint="search" autocomplete="off" autofocus placeholder="${T('Un lieu dans le monde')}" aria-label="${T('Chercher un lieu')}"></div><div style="margin:12px 0">${btn(T('Chercher'), { k: 'bloc', id: 'blieu' })}</div></form><div id="rlieu" aria-live="polite"></div>`, T('Chercher un lieu'));
-  $('#blieu').onclick = () => $('#flieu').requestSubmit(); $('#flieu').onsubmit = (e) => { e.preventDefault(); resultats($('#qlieu').value, $('#rlieu'), (o) => { ferme(); sur(o); }); }; if (q) { $('#qlieu').value = q; $('#flieu').requestSubmit(); }
+  $('#blieu').onclick = () => $('#flieu').requestSubmit(); $('#flieu').onsubmit = (e) => { e.preventDefault(); $('#qlieu').blur(); resultats($('#qlieu').value, $('#rlieu'), (o) => { ferme(); sur(o); }); }; if (q) { $('#qlieu').value = q; $('#flieu').requestSubmit(); }
 }
 /** Avec du réseau : le monde entier. Sans réseau : les villages et sommets des cartes gardées. */
 async function cherche(q, pres) {

@@ -14,6 +14,9 @@ const loin = (a, b) => haversine(a.lat, a.lon, b.lat, b.lon);
 test('photo → plan → photo : aller-retour, dans les quatre sens', () => {
   for (const q of [0, 1, 2, 3]) { const t = passages(base(q)), p = t.versPhoto(t.versPlan([.4, .6])); assert.ok(Math.hypot(p[0] - .4, p[1] - .6) < 1e-9); }
 });
+test('feuille gondolée : aller-retour dans les quatre sens, et un bord bombé redevient droit', () => {
+  const courbe = [[.05, .01], [.02, 0], [-.03, .01], [.04, -.02]]; for (const q of [0, 1, 2, 3]) { const p = { ...base(q), courbe }, t = passages(p), a = t.versPlan(t.versPhoto([500, 700])); assert.ok(Math.hypot(a[0] - 500, a[1] - 700) < 1e-3); const m = [[p.taille.l / 2, 0], [p.taille.l, p.taille.h / 2], [p.taille.l / 2, p.taille.h], [0, p.taille.h / 2]][q], d = passages(base(0)).versPlan(t.versPhoto(m)); assert.ok(Math.abs(d[1] + .05 * base(0).taille.h) < 2, `${q} : ${d}`); }
+});
 test('tourner d’un quart à droite : le bas gauche devient le haut gauche', () => assert.deepEqual(coinsTournes([0, 1, 2, 3], 1), [3, 0, 1, 2]));
 test('deux points suffisent à caler, sans précision connue', () => {
   const p = base(); p.points = [point(p, 200, 200), point(p, 1300, 900)]; const f = caler(p);

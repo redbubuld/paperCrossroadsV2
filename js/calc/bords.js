@@ -1,3 +1,5 @@
+import { homographyFromPoints, applyHomography, bombe } from './homography.js';
+import { solveLinear } from './linalg.js';
 /** Affine des coins approximatifs : chaque côté est recalé sur le bord net du plan le plus proche. */
 
 /** px : RGBA d'une photo réduite. coins : [{x,y}×4] dans cette image, dans l'ordre. Renvoie les coins affinés. */
@@ -32,6 +34,57 @@ function deduit(gauche, oppose, droite, propose, w, h) {
   const loin = !Number.isFinite(t) || Math.abs(t) > 1e5, F = loin ? [d.x, d.y, 0] : [p.x + d.x * t, p.y + d.y * t, 1], m = { x: (propose[0].x + propose[1].x) / 2, y: (propose[0].y + propose[1].y) / 2 }, o = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   for (let k = 0; k <= 40; k++) { const c = { x: m.x + (o.x - m.x) * k * .005, y: m.y + (o.y - m.y) * k * .005 }, l = v([c.x, c.y, 1], F), pt = (s) => { const z = v(l, lg(s)); return { x: z[0] / z[2], y: z[1] / z[2] }; }, a = pt(gauche), b = pt(droite); if (![a.x, a.y, b.x, b.y].every(Number.isFinite)) return propose; if ([a, b].every((e) => e.x >= -1 && e.y >= -1 && e.x <= w + 1 && e.y <= h + 1)) return [a, b]; }
   return propose;
+}
+
+/* bombement [a, b] qui épouse des écarts [t, d], une fois la droite entre les bouts retirée */
+export function ajusteBombe(l) { let A = 0, B = 0, C = 0, D = 0, E = 0; for (const [t, d] of l) { const p = 4 * t * (1 - t), q = p * (2 * t - 1); A += p * p; B += p * q; C += q * q; D += p * d; E += q * d; } const z = A * C - B * B; return Math.abs(z) < 1e-12 ? [0, 0] : [(D * C - E * B) / z, (E * A - D * B) / z]; }
+const U4 = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], DEHORS = [(q) => -q.y, (q) => q.x - 1, (q) => q.y - 1, (q) => -q.x], SUR = [(t, d) => [t, -d], (t, d) => [1 + d, t], (t, d) => [1 - t, 1 + d], (t, d) => [-d, 1 - t]];
+const N = 64, E = 5, PLAT = [0, 0], mediane = (l) => l.sort((a, b) => a - b)[l.length >> 1] || 0;
+/* force du bord autour d'un côté : marche de couleur entre le plan et une marge unie, de la même couleur tout du long */
+function force(px, w, h, B, i, pli, R) {
+  const S = 2 * R + 1, F = new Float32Array(N * S), M = new Float32Array(N * S * 3).fill(NaN), base = [];
+  for (let k = 0; k < N; k++) {
+    const t = .03 + .94 * k / (N - 1), a = applyHomography(B, ...SUR[i](t, bombe(pli, t))), b = applyHomography(B, ...SUR[i](t, bombe(pli, t) + .01)), n = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = (b.x - a.x) / n, ny = (b.y - a.y) / n, P = new Float32Array((S + 2 * E) * 3).fill(NaN); base.push({ t, a, nx, ny });
+    for (let d = -R - E; d <= R + E; d++) { let n = 0, r = [0, 0, 0]; for (let e = -1; e <= 1; e++) { const x = Math.round(a.x + nx * d - ny * e), y = Math.round(a.y + ny * d + nx * e); if (x < 0 || y < 0 || x >= w || y >= h) continue; const o = (y * w + x) * 4; r[0] += px[o]; r[1] += px[o + 1]; r[2] += px[o + 2]; n++; } if (n) for (let q = 0; q < 3; q++) P[(d + R + E) * 3 + q] = r[q] / n; }
+    for (let d = -R; d <= R; d++) { let s = 0, uni = 0; for (let q = 0; q < 3; q++) { let dedans = 0, hors = 0, mi = 255, ma = 0; for (let e = 1; e <= E; e++) { dedans += P[(d + R + E - e) * 3 + q]; const z = P[(d + R + E + e) * 3 + q]; hors += z; if (z < mi) mi = z; if (z > ma) ma = z; } s += Math.abs(dedans - hors) / E; uni += ma - mi; M[(k * S + d + R) * 3 + q] = hors / E; } F[k * S + d + R] = s > 0 ? Math.max(0, s - uni * .6) : 0; }
+    let m = 60; if (R > 1) for (let d = 0; d < S; d++) m = Math.max(m, F[k * S + d]); for (let d = 0; d < S; d++) F[k * S + d] = R > 1 ? F[k * S + d] * 60 / m : Math.min(60, F[k * S + d]); /* un bord très contrasté garde un sommet net, sans peser plus que les autres */
+  }
+  return { F, M, S, base };
+}
+/* couleur de la marge le long d'un chemin, puis force corrigée : une route ou un champ parallèle au bord n'a pas du papier de l'autre côté */
+function marge({ F, M, S }, ch) { const G = new Float32Array(F.length); for (let k = 0; k < N; k++) { const m = [0, 1, 2].map((q) => mediane(Array.from({ length: 25 }, (_, e) => k + e - 12).filter((x) => x >= 0 && x < N && F[x * S + ch[x]] > 8).map((x) => M[(x * S + ch[x]) * 3 + q]))); for (let d = 0; d < S; d++) { let e = 0; for (let q = 0; q < 3; q++) e += Math.abs(M[(k * S + d) * 3 + q] - m[q]); G[k * S + d] = Math.max(0, F[k * S + d] - Math.max(0, e - 18) * .8); } } return G; }
+function chemin(G, S, R) { /* le plus net, sans à-coups */
+  const V = new Float32Array(N * S), de = new Int8Array(N * S); for (let d = 0; d < S; d++) V[d] = G[d]; for (let k = 1; k < N; k++) for (let d = 0; d < S; d++) { let m = -1e9, z = 0; for (let e = -2; e <= 2; e++) { if (d + e < 0 || d + e >= S) continue; const q = V[(k - 1) * S + d + e] - Math.abs(e) * 5; if (q > m) { m = q; z = e; } } V[k * S + d] = m + G[k * S + d] - Math.abs(d - R) * 1.4 / R; de[k * S + d] = z; }
+  let d = 0; for (let q = 1; q < S; q++) if (V[(N - 1) * S + q] > V[(N - 1) * S + d]) d = q; const c = []; for (let k = N - 1; k >= 0; k--) { c[k] = d; d += de[k * S + d]; } return c;
+}
+/* courbe de degré 3, en écartant ce qui s'en éloigne */
+function lisse(l, fin) { let v = l, c = null; const f = (t) => c[0] + c[1] * t + c[2] * t * t + c[3] * t ** 3; for (let k = 0; k < 6; k++) { const A = Array.from({ length: 4 }, () => [0, 0, 0, 0]), b = [0, 0, 0, 0]; for (const [t, d] of v) { const p = [1, t, t * t, t ** 3]; for (let i = 0; i < 4; i++) { b[i] += p[i] * d; for (let j = 0; j < 4; j++) A[i][j] += p[i] * p[j]; } } for (let i = 0; i < 4; i++) A[i][i] += 1e-6; c = solveLinear(A, b); if (!c) return null; const e = (q) => Math.abs(q[1] - f(q[0])), m = mediane(l.map(e)); v = l.filter((q) => e(q) <= Math.max(fin, m * 2.5)); if (v.length < N * .45) return null; } return f; }
+/** Netteté de chaque côté d'un cadre, 0 à 60. */
+export function nettete(px, w, h, { coins, courbe }) { const B = homographyFromPoints(U4, coins); return [0, 1, 2, 3].map((i) => { if (!B) return 0; const f = force(px, w, h, B, i, courbe?.[i] || PLAT, 1), G = marge(f, Array(N).fill(1)); let n = 0; for (let k = 0; k < N; k++) n += Math.max(G[k * 3], G[k * 3 + 1], G[k * 3 + 2]); return n / N; }); }
+/* cadre complet à partir de l'écart de chaque côté au cadre droit `B` : les coins sont là où les bords se croisent */
+function assemble(B, F) {
+  const bouts = F.map((f) => [f(0), f(1)]), n = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  return { coins: U4.map((c, i) => { const p = (i + 3) % 4; return applyHomography(B, c.x + n[i][0] * bouts[i][0] + n[p][0] * bouts[p][1], c.y + n[i][1] * bouts[i][0] + n[p][1] * bouts[p][1]); }), courbe: F.map((f, i) => ajusteBombe(Array.from({ length: 21 }, (_, k) => k / 20).map((t) => [t, f(t) - bouts[i][0] * (1 - t) - bouts[i][1] * t]))) };
+}
+/* suit chaque bord imprimé depuis un départ ; renvoie des points de la photo pour chaque côté, ou null s'il n'est pas assez net */
+function suit(px, w, h, coins, courbe, rayon) {
+  const B = homographyFromPoints(U4, coins), R = Math.max(8, Math.round(Math.max(w, h) * rayon)); return coins.map((_, i) => {
+    const f = force(px, w, h, B, i, courbe?.[i] || PLAT, R); let G = f.F, ch = chemin(G, f.S, R); for (let k = 0; k < 2; k++) { G = marge(f, ch); ch = chemin(G, f.S, R); }
+    const l = ch.flatMap((d, k) => { if (G[k * f.S + d] < 10) return []; const { a, nx, ny } = f.base[k]; return [[a.x + nx * (d - R), a.y + ny * (d - R)]]; }); return l.length >= N * .55 ? l : null;
+  });
+}
+/**
+ * Bords imprimés, même courbes. `plat` : coins du cadre droit, en pixels ; `vus` et `courbe` : ce que l'IA a vu, ou null.
+ * Chaque côté reste droit sauf si le bord suivi est nettement plus franc. Renvoie { coins, courbe } ; `courbe` est null pour une feuille plate.
+ */
+export function suitBords(px, w, h, plat, vus = null, courbe = null) {
+  const A = homographyFromPoints(plat, U4), B = homographyFromPoints(U4, plat), rien = { coins: plat, courbe: null }; if (!A || !B) return rien; const base = nettete(px, w, h, rien), choix = [0, 1, 2, 3].map((i) => ({ f: () => 0, note: base[i] * 1.05 + .8 }));
+  const essais = [() => suit(px, w, h, plat, null, .01), () => courbe && vus && homographyFromPoints(U4, vus) && suit(px, w, h, vus, courbe, .02), ...[.012, .008].map((q) => () => { const c = assemble(B, choix.map((x) => x.f)); return suit(px, w, h, c.coins, c.courbe, q); })]; /* les deux derniers repartent du mieux trouvé : un bord très courbe se suit en plusieurs fois */
+  for (const e of essais) { const l = e(); if (!l) continue;
+    const F = l.map((p, i) => { const f = p && lisse(p.map(([x, y]) => { const q = applyHomography(A, x, y); return [[q.x, q.y, 1 - q.x, 1 - q.y][i], DEHORS[i](q)]; }), 1.2 / Math.max(w, h)); if (!f) return null; const e = Array.from({ length: 11 }, (_, k) => f(k / 10)); /* tout le côté décalé : c'est un autre bord (celui du papier), pas un pli */ return e.every((d) => Math.abs(d) < .2) && !e.every((d) => d > .006) && !e.every((d) => d < -.006) ? f : null; });
+    const c = assemble(B, F.map((f) => f || (() => 0))), n = nettete(px, w, h, c); F.forEach((f, i) => { if (f && n[i] > choix[i].note + .15) choix[i] = { f, note: n[i] }; });
+  }
+  const r = assemble(B, choix.map((c) => c.f)); return r.courbe.some(([a, b]) => Math.abs(a) + Math.abs(b) * .4 > .003) ? r : rien;
 }
 
 /** Papier blanc, ombres larges adoucies, contraste et couleurs ravivés. Travaille sur place. */

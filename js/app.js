@@ -4,19 +4,20 @@ import * as drive from './drive.js';
 import * as H from './horsligne.js';
 import { reglages } from './base.js';
 import { T, choisitLangue } from './langues.js';
-import { surRendu, demarre, aller, retour, ici } from './chemin.js';
+import { surRendu, surRetour, profondeur, demarre, aller, retour, ici } from './chemin.js';
 import { prechauffe } from './capteurs.js';
 import { CONFIG } from '../config.js';
 import { $, esc, ic, ferme, toast, pc, LOGO } from './ui.js';
 import decouvrir, { installee } from './ecrans/decouvrir.js';
+import { commeUneApp, enSaisie } from './doigt.js';
 import liste, { actionsPlan, recoisFichier } from './ecrans/liste.js';
-import creation, { actionsCalques } from './ecrans/creation.js';
+import creation, { actionsCalques, enTravail } from './ecrans/creation.js';
 import dessin from './ecrans/dessin.js';
 import suivre from './ecrans/suivre.js';
 import ecransReglages, { appliqueTheme } from './ecrans/reglages.js';
 
 const E = { ...decouvrir, ...liste, ...creation, ...dessin, ...suivre, ...ecransReglages };
-let fini = null, courant = null, tour = 0;
+let fini = null, courant = null, tour = 0, niveau = 0; const hauteurs = new Map(); /* où on en était dans chaque liste */
 
 function coque(html, o) {
   if (!pc() || o.seul) return `<main class="app">${html}</main>`;
@@ -27,7 +28,7 @@ function coque(html, o) {
 async function rendre() {
   const n = ++tour, r = ici(), [nom, id] = r.split('/'), d = E[nom]; if (!d) return aller('plans');
   if (courant && courant !== r) $('.occupe #arrete')?.click(); /* on quitte l'écran : le travail en cours s'arrête */
-  fini?.(); fini = null; const html = await d.html(id); if (n !== tour) return; ferme(); const m = courant === r ? $('.defile')?.scrollTop : 0; courant = r; document.body.className = pc() ? 'pc' : 'tel'; $('#ecran').innerHTML = coque(html, d);
+  fini?.(); fini = null; const html = await d.html(id); if (n !== tour) return; ferme(); const la = $('.defile')?.scrollTop || 0; if (courant) hauteurs.set(courant, la); const p = profondeur(), change = courant && courant !== r, revient = change && p < niveau, m = !change ? la : revient ? hauteurs.get(r) : 0; niveau = p; courant = r; document.body.className = pc() ? 'pc' : 'tel'; $('#ecran').innerHTML = coque(html, d); if (change && !pc()) $('#ecran').firstElementChild.classList.add(revient ? 'revient' : 'arrive');
   if (m) { const z = $('.defile'); if (z) z.scrollTop = m; } const f = d.apres?.(id, () => (ici().split('/')[0] === nom ? rendre() : undefined)); if (typeof f === 'function') fini = f; else f?.then?.((g) => { if (typeof g !== 'function') return; if (n === tour) fini = g; else g(); });
 }
 const communes = { ...actionsPlan, ...actionsCalques, ferme, retour: (d) => retour(d), 'editeur-ouvre': () => aller(reglages.dernier && P.plan(reglages.dernier) ? 'editeur/' + reglages.dernier : 'editeur') };
@@ -46,7 +47,7 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase(); if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y') && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) { const a = E[ici().split('/')[0]].actions?.[k === 'y' || e.shiftKey ? 'trace-refait' : 'trace-annule']; if (a) { e.preventDefault(); a(); } }
 });
 /* tourner une tablette change la mise en page : on attend la fin d'un travail en cours pour ne pas le relancer */
-let large = pc(), tard; const ajuste = () => { clearTimeout(tard); if (pc() === large) return; if ($('.occupe')) { tard = setTimeout(ajuste, 400); return; } large = pc(); rendre(); }; addEventListener('resize', ajuste);
+let large = pc(), tard; const ajuste = () => { clearTimeout(tard); if (pc() === large) return; if ($('.occupe') || enSaisie()) { tard = setTimeout(ajuste, 400); return; } large = pc(); rendre(); }; addEventListener('resize', ajuste);
 for (const ev of ['online', 'offline']) addEventListener(ev, () => { const n = ici()?.split('/')[0]; if (['plans', 'reglages', 'cartes', 'cle'].includes(n) && !$('#dessus').firstChild && document.activeElement?.tagName !== 'INPUT') rendre(); });
 /* un fichier déposé dans la fenêtre s'ouvre comme un fichier reçu */
 addEventListener('dragover', (e) => e.preventDefault()); addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) recoisFichier(f); });
@@ -54,11 +55,16 @@ addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])]
 
 async function fichierPartage() { try { const c = await caches.open('recu'), r = await c.match('fichier'); if (!r) return; await c.delete('fichier'); await recoisFichier(new File([await r.blob()], decodeURIComponent(r.headers.get('x-nom') || ''))); } catch (e) { console.warn(e); } }
 async function servicePage() {
-  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return; const r = await navigator.serviceWorker.register('sw.js'), propose = (w) => { if (w && navigator.serviceWorker.controller) toast(T('Une nouvelle version est prête'), [T('Actualiser'), () => { navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true }); w.postMessage('active'); }]); };
-  propose(r.waiting); r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') propose(w); }); });
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return; const r = await navigator.serviceWorker.register('sw.js'); let dit = null;
+  /* la mise à jour se fait d'elle-même quand rien n'est en cours ; sinon on la propose, et elle attend le retour à un écran calme */
+  const calme = () => ['plans', 'accueil', 'reglages'].includes(ici()?.split('/')[0]) && !$('#dessus').firstChild && !$('.occupe') && !enTravail() && drive.statut.etat !== 'encours' && document.activeElement?.tagName !== 'INPUT';
+  const passe = (w) => { navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true }); w.postMessage('active'); };
+  const propose = () => { const w = r.waiting; if (!w || !navigator.serviceWorker.controller) return; if (calme()) return passe(w); if (dit !== w) { dit = w; toast(T('Une nouvelle version est prête'), [T('Actualiser'), () => passe(w)]); } };
+  propose(); r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') setTimeout(propose, 300); }); });
+  document.addEventListener('visibilitychange', () => { propose(); if (!document.hidden) r.update().catch(() => {}); }); /* une app installée reste ouverte des jours : on revérifie à chaque retour */
 }
 (async () => {
-  appliqueTheme(); await choisitLangue(reglages.langue).catch(() => {}); surRendu(rendre); prechauffe();
+  commeUneApp(); surRetour(() => { if (!$('#dessus').firstChild) return false; ferme(); return true; }); appliqueTheme(); await choisitLangue(reglages.langue).catch(() => {}); surRendu(rendre); prechauffe();
   try { await P.charge(); await H.charge(); } catch (e) { console.error(e); $('#ecran').innerHTML = `<div class="vide"><h2>PaperCrossRoads</h2><p>${esc(T('Ce navigateur bloque le stockage. Quittez la navigation privée.'))}</p></div>`; return; }
   P.surChangement(() => drive.bientot()); demarre(installee() || P.plans().length ? 'plans' : 'accueil');
   if (new URLSearchParams(location.search).has('recu')) { history.replaceState(history.state, '', location.pathname + location.hash); fichierPartage(); }

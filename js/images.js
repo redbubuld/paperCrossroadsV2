@@ -2,7 +2,7 @@
 import { detectCorners } from './calc/cornerdetect.js';
 import { rectifiedSize, rectifyMatrix } from './calc/homography.js';
 import { coinsTournes } from './calc/calage.js';
-import { affineCoins, corrige, lumiere, blanchit } from './calc/bords.js';
+import { affineCoins, corrige, lumiere, blanchit, suitBords } from './calc/bords.js';
 
 const COTE = 3000;
 export const enBlob = (c, type = 'image/jpeg', q = .9) => new Promise((ok, ko) => c.toBlob((b) => (b ? ok(b) : ko(new Error('image'))), type, q));
@@ -57,7 +57,7 @@ export async function aPlat(p, blobPhoto, { couleurs = false, cote = 2500 } = {}
   const d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height), srcW = src.width, srcH = src.height, jour = couleurs && p.blancs?.length ? lumiere(d.data, srcW, srcH, p.blancs) : null; libere(src); /* la mémoire des téléphones est comptée */
   const buf = await new Promise((ok, ko) => {
     const w = new Worker(new URL('./redresse.worker.js', import.meta.url)); w.onmessage = ({ data }) => { w.terminate(); data.error ? ko(new Error(data.error)) : ok(data.buffer); }; w.onerror = () => { w.terminate(); ko(new Error('redressement')); };
-    w.postMessage({ buffer: d.data.buffer, srcW, srcH, H, width: s.width, height: s.height }, [d.data.buffer]);
+    w.postMessage({ buffer: d.data.buffer, srcW, srcH, H, width: s.width, height: s.height, courbe: p.courbe ? coinsTournes(p.courbe, p.quarts) : null }, [d.data.buffer]);
   });
   const px = new Uint8ClampedArray(buf); if (jour) blanchit(px, s.width, s.height, (x, y) => { const z = H[6] * x + H[7] * y + H[8]; return jour((H[0] * x + H[1] * y + H[2]) / z / srcW, (H[3] * x + H[4] * y + H[5]) / z / srcH); }); else if (couleurs) corrige(px, s.width, s.height);
   const c = toile(s.width, s.height); c.getContext('2d').putImageData(new ImageData(px, s.width, s.height), 0, 0); return c;
@@ -69,3 +69,9 @@ export function affineToile(src, coins) {
   const r = affineCoins(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, coins.map((q) => ({ x: q.x * k, y: q.y * k }))); libere(c); return r.map((q) => ({ x: Math.min(src.width, q.x / k), y: Math.min(src.height, q.y / k) }));
 }
 export async function affine(blob, coins) { const c = await enToile(blob), r = affineToile(c, coins); libere(c); return r; }
+/** Coins et gondolement, mesurés sur les bords imprimés à partir de ce que l'IA a vu. Renvoie { coins, courbe } ; `courbe` est null si la feuille est plate. */
+export async function mesureBords(photo, blob, coins, courbe) {
+  const src = await enToile(blob, 1600), k = src.width / photo.l, o = coins.map((q) => ({ x: q.x * k, y: q.y * k })), d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height).data;
+  const r = suitBords(d, src.width, src.height, affineToile(src, o), o, courbe); libere(src); console.info('bords', r.courbe ? 'gondolés' : 'droits');
+  return { coins: r.coins.map((q) => ({ x: Math.min(photo.l, Math.max(0, q.x / k)), y: Math.min(photo.h, Math.max(0, q.y / k)) })), courbe: r.courbe };
+}

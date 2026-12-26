@@ -5,7 +5,7 @@
  */
 self.onmessage = ({ data }) => {
   try {
-    const { buffer, srcW, srcH, H, width, height } = data;
+    const { buffer, srcW, srcH, H, width, height, courbe } = data;
     const src = new Uint8ClampedArray(buffer);
     const out = new Uint8ClampedArray(width * height * 4);
     const [h0, h1, h2, h3, h4, h5, h6, h7, h8] = H;
@@ -26,12 +26,19 @@ self.onmessage = ({ data }) => {
     const ns = offsets.length;
     const maxX = srcW - 1, maxY = srcH - 1;
 
+    // Feuille gondolée : bombement des côtés, calculé d'avance par colonne et par ligne (même formule que `plie`, homography.js)
+    const bombe = ([a, b], t) => 4 * t * (1 - t) * (a + b * (2 * t - 1));
+    const haut = new Float32Array(width), bas = new Float32Array(width);
+    if (courbe) for (let u = 0; u < width; u++) { const t = (u + 0.5) / width; haut[u] = bombe(courbe[0], t) * height; bas[u] = bombe(courbe[2], 1 - t) * height; }
+
     let o = 0;
     for (let v = 0; v < height; v++) {
+      const tv = (v + 0.5) / height, droite = courbe ? bombe(courbe[1], tv) * width : 0, gauche = courbe ? bombe(courbe[3], 1 - tv) * width : 0;
       for (let u = 0; u < width; u++) {
         let r = 0, g = 0, b = 0, a = 0;
         for (let s = 0; s < ns; s++) {
-          const uu = u + offsets[s][0], vv = v + offsets[s][1];
+          let uu = u + offsets[s][0], vv = v + offsets[s][1];
+          if (courbe) { const tu = (u + 0.5) / width; uu += tu * droite - (1 - tu) * gauche; vv += tv * bas[u] - (1 - tv) * haut[u]; }
           const w = h6 * uu + h7 * vv + h8;
           let x = (h0 * uu + h1 * vv + h2) / w - 0.5;
           let y = (h3 * uu + h4 * vv + h5) / w - 0.5;

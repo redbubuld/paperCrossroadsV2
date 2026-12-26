@@ -1,6 +1,7 @@
 /** Morceaux d'interface partagés par tous les écrans. */
 import { T, distance } from './langues.js';
 import { CONFIG } from '../config.js';
+import { poseGarde } from './chemin.js';
 
 export const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 export const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -40,8 +41,8 @@ export function toast(m, action) {
 const dessus = () => $('#dessus'); let rendFocus = null;
 export function ferme() { const d = dessus(); if (!d.firstChild) return; d.replaceChildren(); d.className = ''; $('#ecran').inert = false; rendFocus?.isConnected && rendFocus.focus({ preventScroll: true }); rendFocus = null; }
 export function feuille(html, titre = '') {
-  const d = dessus(); if (!d.firstChild) rendFocus = document.activeElement; d.className = 'on'; $('#ecran').inert = true;
-  d.innerHTML = `<button type="button" class="voile" data-fait="ferme" aria-label="${T('Fermer')}" tabindex="-1"></button><div class="feuille" role="dialog" aria-modal="true" aria-label="${esc(titre)}" tabindex="-1">${titre ? `<h2>${esc(titre)}</h2>` : ''}${html}</div>`; ($('[autofocus]', d) || $('.feuille', d)).focus({ preventScroll: true }); return $('.feuille', d);
+  const d = dessus(); if (!d.firstChild) { rendFocus = document.activeElement; poseGarde(); } d.className = 'on'; $('#ecran').inert = true;
+  d.innerHTML = `<button type="button" class="voile" data-fait="ferme" aria-label="${T('Fermer')}" tabindex="-1"></button><div class="feuille" role="dialog" aria-modal="true" aria-label="${esc(titre)}" tabindex="-1"><i class="poignee" aria-hidden="true"></i>${titre ? `<h2>${esc(titre)}</h2>` : ''}${html}</div>`; ($('[autofocus]', d) || $('.feuille', d)).focus({ preventScroll: true }); return $('.feuille', d);
 }
 /** Écran d'attente pendant un travail sur l'appareil. `f` reçoit de quoi afficher l'avancement (0 à 1). */
 /** Voile d'attente. `f(avance, signal)` : avance(part, autre texte). Avec `stop`, un bouton permet d'arrêter : `occupe` lève alors une erreur de code 'annule'. */

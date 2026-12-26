@@ -1,5 +1,5 @@
 /* L'app complète est gardée sur l'appareil : elle s'ouvre sans réseau. Changer VERSION à chaque mise en ligne. */
-const VERSION = 'app-2.6.0';
+const VERSION = 'app-2.8.0';
 const FICHIERS = [
   './',
   'config.js',
@@ -33,6 +33,7 @@ const FICHIERS = [
   'js/carte.js',
   'js/cartes.worker.js',
   'js/chemin.js',
+  'js/doigt.js',
   'js/drive.js',
   'js/ecrans/creation.js',
   'js/ecrans/decouvrir.js',

@@ -22,6 +22,15 @@ export function applyHomography(H, x, y) {
   return { x: (H[0] * x + H[1] * y + H[2]) / w, y: (H[3] * x + H[4] * y + H[5]) / w };
 }
 
+/**
+ * Feuille gondolée : `courbe` donne pour chaque côté [haut, droite, bas, gauche] deux nombres [a, b], le bombement vers l'extérieur
+ * 4t(1-t)(a + b(2t-1)) le long du côté, dans le sens des aiguilles, en part du plan. Un point du plan à plat (0 à 1) part vers sa place sur la feuille bombée.
+ */
+export const bombe = ([a, b], t) => 4 * t * (1 - t) * (a + b * (2 * t - 1));
+export const plie = (c, u, v) => (c ? [u + u * bombe(c[1], v) - (1 - u) * bombe(c[3], 1 - v), v + v * bombe(c[2], 1 - u) - (1 - v) * bombe(c[0], u)] : [u, v]);
+/** Et retour. */
+export function deplie(c, x, y) { let u = x, v = y; if (c) for (let i = 0; i < 12; i++) { const [a, b] = plie(c, u, v); u += x - a; v += y - b; } return [u, v]; }
+
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];

@@ -3,7 +3,7 @@
  * Un point commun = { p:[x,y] dans la photo d'origine (0 à 1), gps:{lon,lat} }.
  * Garder les points dans la photo d'origine permet de corriger les coins ou de tourner le plan sans les perdre.
  */
-import { homographyFromPoints, applyHomography } from './homography.js';
+import { homographyFromPoints, applyHomography, plie, deplie } from './homography.js';
 import { fitTransform, pixelToLonLat, haversine } from './georef.js';
 
 /** Quadrilatère (en pixels de la photo) dont le premier coin est le haut-gauche du plan remis à l'endroit. */
@@ -12,11 +12,11 @@ export function coinsTournes(coins, quarts = 0) { const k = ((quarts % 4) + 4) %
 /** Passage photo (0 à 1) → pixels du plan redressé, et retour. */
 export function passages(plan) {
   const q = coinsTournes(plan.coins, plan.quarts), { l, h } = plan.taille, r = [{ x: 0, y: 0 }, { x: l, y: 0 }, { x: l, y: h }, { x: 0, y: h }];
-  const A = homographyFromPoints(q, r), B = homographyFromPoints(r, q), { l: L, h: H } = plan.photo;
+  const A = homographyFromPoints(q, r), B = homographyFromPoints(r, q), { l: L, h: H } = plan.photo, c = plan.courbe && coinsTournes(plan.courbe, plan.quarts);
   if (!A || !B) return null;
   return {
-    versPlan: ([x, y]) => { const p = applyHomography(A, x * L, y * H); return [p.x, p.y]; },
-    versPhoto: ([x, y]) => { const p = applyHomography(B, x, y); return [p.x / L, p.y / H]; },
+    versPlan: ([x, y]) => { const p = applyHomography(A, x * L, y * H); if (!c) return [p.x, p.y]; const [u, v] = deplie(c, p.x / l, p.y / h); return [u * l, v * h]; },
+    versPhoto: ([x, y]) => { const [u, v] = plie(c, x / l, y / h), p = applyHomography(B, u * l, v * h); return [p.x / L, p.y / H]; },
   };
 }
 

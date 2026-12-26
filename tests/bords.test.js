@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { affineCoins, corrige, lumiere, blanchit } from '../js/calc/bords.js';
+import { affineCoins, corrige, lumiere, blanchit, suitBords } from '../js/calc/bords.js';
 
 const W = 640, H = 480, vrais = [{ x: 120, y: 90 }, { x: 530, y: 70 }, { x: 560, y: 400 }, { x: 95, y: 380 }];
 const dedans = (x, y) => vrais.every((a, i) => { const b = vrais[(i + 1) % 4]; return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) >= 0; });
@@ -30,3 +30,11 @@ test('papier teinté et mal éclairé : blanc partout, l’encre garde sa couleu
   const v = en(9 * 16 + 8, H >> 1); assert.ok(v[1] > v[0] + 30 && v[1] > v[2] + 30, String(v));
 });
 test('trop peu de blanc sûr : rien n’est supposé', () => assert.equal(lumiere(new Uint8ClampedArray(W * H * 4).fill(255), W, H, [[.2, .2], [.8, .8], [.5, .5]]), null));
+
+test('un bord bombé est suivi, un bord droit reste droit', () => {
+  const dessin = (haut) => { const p = new Uint8ClampedArray(W * H * 4); for (let y = 0, o = 0; y < H; y++) for (let x = 0; x < W; x++, o += 4) { const t = (x - 60) / (W - 120), dans = x > 60 && x < W - 60 && y > 80 - haut * 4 * t * (1 - t) && y < H - 60; p.set(dans ? [(x >> 4) % 2 ? 90 : 120, 150, 100, 255] : [235, 235, 240, 255], o); } return p; };
+  const c = [{ x: 60.5, y: 80 }, { x: W - 60, y: 80 }, { x: W - 60, y: H - 60 }, { x: 60.5, y: H - 60 }];
+  assert.equal(suitBords(dessin(0), W, H, c).courbe, null);
+  const r = suitBords(dessin(7), W, H, c), h = H - 140; assert.ok(r.courbe && Math.abs(r.courbe[0][0] * h - 7) < 1.5, JSON.stringify(r.courbe)); assert.ok(Math.abs(r.courbe[2][0]) * h < 1);
+  const g = suitBords(dessin(24), W, H, c, c, [[21 / h, .01], [0, 0], [0, 0], [0, 0]]); assert.ok(Math.abs(g.courbe[0][0] * h - 24) < 2, JSON.stringify(g.courbe));
+});
